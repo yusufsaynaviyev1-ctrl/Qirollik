@@ -1,4 +1,4 @@
-// Qirollik o'yini: 1-bosqich. 3D xarita, qahramon, devor, eshik va deraza, test odamlari.
+// Qirollik o'yini: 1-bosqich. 3D xarita, qahramon (sprite), devor, eshik va deraza, odamlar.
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -32,6 +32,16 @@ function loadTex(url) {
   });
 }
 let brickTex = null, doorTex = null, windowTex = null;
+const frameTex = {};
+const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
+
+// Animatsiya kadrlari
+const ANIM = {
+  idle: ['idle'],
+  walk: ['walk1', 'walk2', 'walk3', 'walk4'],
+  run: ['run1', 'run2', 'run3', 'run4']
+};
+const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1 };
 
 const WALL_H = 4;
 const WALL_T = 0.3;
@@ -91,10 +101,8 @@ function buildWall(group, axis, fixed, from, to, openings) {
       wallPiece(group, axis, fixed, s.a, s.b, 0, WALL_H);
       addCollision(axis, fixed, s.a, s.b);
     } else if (s.op.kind === 'door') {
-      // Eshik ustidagi qism. Eshik yo'lagi o'zi eshik orqali to'qnashadi.
       wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
     } else {
-      // Deraza: tepa va pastki qism ko'rinadi, o'rta qism shisha bilan yopiladi
       wallPiece(group, axis, fixed, s.a, s.b, 0, s.op.y0);
       wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
       addCollision(axis, fixed, s.a, s.b);
@@ -117,11 +125,10 @@ function makeDoor(group, axis, fixed, center, width) {
   const box = axis === 'x'
     ? { minX: hingeA, maxX: hingeA + width, minZ: fixed - 0.1, maxZ: fixed + 0.1 }
     : { minX: fixed - 0.1, maxX: fixed + 0.1, minZ: hingeA, maxZ: hingeA + width };
-  const d = {
+  DOORS.push({
     kind: 'door', pivot, angle: 0, target: 0, open: false, box,
     x: axis === 'x' ? center : fixed, z: axis === 'x' ? fixed : center
-  };
-  DOORS.push(d);
+  });
 }
 
 // Deraza: qanot shaklida ochiladi
@@ -136,11 +143,10 @@ function makeWindow(group, axis, fixed, center, width) {
   pivot.add(leaf);
   group.add(pivot);
 
-  const w = {
+  WINDOWS.push({
     kind: 'window', pivot, angle: 0, target: 0, open: false,
     x: axis === 'x' ? center : fixed, z: axis === 'x' ? fixed : center
-  };
-  WINDOWS.push(w);
+  });
 }
 
 // Uy: 4 devor, 1 eshik, 3 deraza, pol va tom
@@ -148,7 +154,6 @@ function makeHouse(hx, hz) {
   const g = new THREE.Group();
   const x0 = hx - 3, x1 = hx + 3, z0 = hz - 3, z1 = hz + 3;
 
-  // Pol
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(5.6, 5.6),
     new THREE.MeshLambertMaterial({ color: 0x9c7a55 })
@@ -157,20 +162,16 @@ function makeHouse(hx, hz) {
   floor.position.set(hx, 0.02, hz);
   g.add(floor);
 
-  // Shimoliy devor (deraza bilan)
   buildWall(g, 'x', z0, x0, x1, [
     { kind: 'window', x0: hx - 0.6, x1: hx + 0.6, y0: 1.2, y1: 2.6 }
   ]);
-  // Janubiy devor (eshik va deraza bilan)
   buildWall(g, 'x', z1, x0, x1, [
     { kind: 'door', x0: hx - 0.6, x1: hx + 0.6, y0: 0, y1: 2.2 },
     { kind: 'window', x0: hx + 1.4, x1: hx + 2.6, y0: 1.2, y1: 2.6 }
   ]);
-  // G'arbiy devor (deraza bilan)
   buildWall(g, 'z', x0, z0, z1, [
     { kind: 'window', x0: hz - 0.6, x1: hz + 0.6, y0: 1.2, y1: 2.6 }
   ]);
-  // Sharqiy devor (deraza bilan)
   buildWall(g, 'z', x1, z0, z1, [
     { kind: 'window', x0: hz - 0.6, x1: hz + 0.6, y0: 1.2, y1: 2.6 }
   ]);
@@ -181,7 +182,6 @@ function makeHouse(hx, hz) {
   makeWindow(g, 'z', x0, hz, 1.2);
   makeWindow(g, 'z', x1, hz, 1.2);
 
-  // Tom
   const roof = new THREE.Mesh(
     new THREE.ConeGeometry(5, 3, 4),
     new THREE.MeshLambertMaterial({ color: 0x8b3a2b })
@@ -193,13 +193,46 @@ function makeHouse(hx, hz) {
   scene.add(g);
 }
 
+// Odam (sprite): har doim kameraga qaraydi, kadrlari harakatga qarab almashadi
+function makeActor(x, z) {
+  const mat = new THREE.SpriteMaterial({ map: null, transparent: true, alphaTest: 0.3 });
+  const sprite = new THREE.Sprite(mat);
+  sprite.center.set(0.5, 0);          // oyoq yerga tegib turadi
+  sprite.scale.set(1.4, 1.8, 1);
+  sprite.position.set(x, 0, z);
+  scene.add(sprite);
+  const actor = { sprite, state: 'idle', t: 0, frame: 0 };
+  applyFrame(actor);
+  return actor;
+}
+
+function applyFrame(a) {
+  const list = ANIM[a.state];
+  const name = list[a.frame % list.length];
+  a.sprite.material.map = frameTex[name] || null;
+  a.sprite.material.needsUpdate = true;
+}
+
+// state: 'idle', 'walk' yoki 'run'
+function tickAnim(a, dt, state) {
+  if (a.state !== state) {
+    a.state = state;
+    a.t = 0;
+    a.frame = 0;
+    applyFrame(a);
+  }
+  a.t += dt;
+  const ft = FRAME_TIME[state];
+  if (a.t >= ft) {
+    a.t -= ft;
+    a.frame = (a.frame + 1) % ANIM[state].length;
+    applyFrame(a);
+  }
+}
+
 // Qahramon
-const player = new THREE.Mesh(
-  new THREE.BoxGeometry(1, 1.8, 1),
-  new THREE.MeshLambertMaterial({ color: 0x3d5afe })
-);
-player.position.y = 0.9;
-scene.add(player);
+const playerActor = makeActor(0, 0);
+const player = playerActor.sprite;
 
 // Ichki tekshiruv: nuqta quti ichida bo'lsa (radius bilan)
 function inBox(x, z, o, r) {
@@ -212,7 +245,6 @@ function blocked(x, z) {
     if (inBox(x, z, o, PLAYER_RADIUS)) return true;
   }
   for (const d of DOORS) {
-    // Eshik yopiq bo'lsa to'siq bo'ladi
     if (Math.abs(d.angle) < 0.3 && inBox(x, z, d.box, PLAYER_RADIUS)) return true;
   }
   return false;
@@ -346,15 +378,15 @@ window.addEventListener('resize', () => {
 
 // Test uchun 3 ta odam: uy atrofida aylanib yuradi
 function spawnNPCs() {
-  const spots = [[4, -4, 0xe57373], [-10, 4, 0xffb74d], [14, 6, 0x81c784]];
-  for (const [x, z, color] of spots) {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 1.6, 0.6),
-      new THREE.MeshLambertMaterial({ color })
-    );
-    mesh.position.set(x, 0.8, z);
-    scene.add(mesh);
-    const npc = { mesh, home: new THREE.Vector2(x, z), target: new THREE.Vector2(x, z), wait: 0 };
+  const spots = [[4, -4], [-10, 4], [14, 6]];
+  for (const [x, z] of spots) {
+    const actor = makeActor(x, z);
+    const npc = {
+      actor, mesh: actor.sprite,
+      home: new THREE.Vector2(x, z),
+      target: new THREE.Vector2(x, z),
+      wait: 0
+    };
     pickTarget(npc);
     NPCS.push(npc);
   }
@@ -367,26 +399,40 @@ function pickTarget(npc) {
 }
 
 function updateNPC(npc, dt) {
-  if (npc.wait > 0) { npc.wait -= dt; return; }
+  // Ko'z bilan rejimda odamlar joyida turadi va qahramonga qarab turadi
+  // (sprite har doim kameraga qaraydi, shuning uchun u haqiqiy odamdek ko'rinadi)
+  if (mode === 'first') {
+    npc.wait = 0;
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
+
+  if (npc.wait > 0) {
+    npc.wait -= dt;
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
+
   const p = npc.mesh.position;
   const dx = npc.target.x - p.x, dz = npc.target.y - p.z;
   const dist = Math.hypot(dx, dz);
   if (dist < 0.2) {
     npc.wait = 1 + Math.random() * 2;
     pickTarget(npc);
+    tickAnim(npc.actor, dt, 'idle');
     return;
   }
+
   const oldX = p.x, oldZ = p.z;
   const step = Math.min(1.5 * dt, dist);
   const sx = p.x + dx / dist * step;
   const sz = p.z + dz / dist * step;
   if (!blocked(sx, p.z)) p.x = sx;
   if (!blocked(p.x, sz)) p.z = sz;
-  // Devorga urilib qolsa, yangi nishon tanlaydi
-  if (p.x === oldX && p.z === oldZ) {
-    pickTarget(npc);
-  }
-  npc.mesh.rotation.y = Math.atan2(dx, dz);
+
+  const moved = p.x !== oldX || p.z !== oldZ;
+  if (!moved) pickTarget(npc); // devorga urilib qoldi
+  tickAnim(npc.actor, dt, moved ? 'walk' : 'idle');
 }
 
 // Eshik va derazalarni silliq ochish/yopish
@@ -419,7 +465,9 @@ function update(dt) {
     .addScaledVector(forward, jy)
     .addScaledVector(right, jx);
 
+  let playerState = 'idle';
   if (move.lengthSq() > 0.0001) {
+    const strength = Math.min(move.length(), 1);
     if (move.length() > 1) move.normalize();
     const step = SPEED * dt;
 
@@ -430,10 +478,11 @@ function update(dt) {
     if (!blocked(nx, pz)) player.position.x = nx;
     if (!blocked(player.position.x, nz)) player.position.z = nz;
 
-    player.rotation.y = Math.atan2(move.x, move.z);
+    playerState = strength > 0.8 ? 'run' : 'walk';
   }
+  tickAnim(playerActor, dt, playerState);
 
-  // NPC lar
+  // Odamlar
   for (const npc of NPCS) updateNPC(npc, dt);
 
   // Eshik va deraza animatsiyasi
@@ -457,7 +506,7 @@ function update(dt) {
 
   if (mode === 'third') {
     player.visible = true;
-    const target = new THREE.Vector3(player.position.x, player.position.y + 1.2, player.position.z);
+    const target = new THREE.Vector3(player.position.x, player.position.y + 1.1, player.position.z);
     camera.position.set(
       target.x + Math.sin(yaw) * Math.cos(pitch) * CAM_DIST,
       target.y + Math.sin(pitch) * CAM_DIST,
@@ -465,7 +514,7 @@ function update(dt) {
     );
     camera.lookAt(target);
   } else {
-    // Ko'z bilan: kamera qahramon boshida, tanasi ko'rinmaydi
+    // Ko'z bilan: kamera qahramon boshida, qahramonning o'zi ko'rinmaydi
     player.visible = false;
     const eye = new THREE.Vector3(player.position.x, 1.6, player.position.z);
     camera.position.copy(eye);
@@ -489,11 +538,19 @@ function animate(now) {
 
 // Ishga tushirish: avval rasmlar yuklanadi, keyin dunyo quriladi
 async function init() {
-  [brickTex, doorTex, windowTex] = await Promise.all([
+  const textures = await Promise.all([
     loadTex('brick.jpg'),
     loadTex('door.png'),
-    loadTex('window.png')
+    loadTex('window.png'),
+    ...FRAME_NAMES.map(n => loadTex(n + '.png'))
   ]);
+  brickTex = textures[0];
+  doorTex = textures[1];
+  windowTex = textures[2];
+  FRAME_NAMES.forEach((n, i) => { frameTex[n] = textures[3 + i]; });
+
+  // Qahramon va odamlar kadrlari yuklangach, ularni qayta qo'llaymiz
+  applyFrame(playerActor);
   makeHouse(10, -10);
   makeHouse(-15, 12);
   spawnNPCs();

@@ -1,6 +1,6 @@
 // Offlayn ishlash uchun: fayllarni telefonga saqlaydi.
-// Yangilanganda CACHE raqamini o'zgartiring (v4, v5, ...), shunda telefon yangi fayllarni oladi.
-const CACHE = 'qirolik-v3';
+// Yangilanganda CACHE raqamini o'zgartiring (v5, v6, ...), shunda telefon yangi fayllarni oladi.
+const CACHE = 'qirolik-v4';
 const FILES = [
   './',
   './index.html',
@@ -9,6 +9,15 @@ const FILES = [
   './brick.jpg',
   './door.png',
   './window.png',
+  './idle.png',
+  './walk1.png',
+  './walk2.png',
+  './walk3.png',
+  './walk4.png',
+  './run1.png',
+  './run2.png',
+  './run3.png',
+  './run4.png',
   'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'
 ];
 
