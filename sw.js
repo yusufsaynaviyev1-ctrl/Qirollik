@@ -1,5 +1,6 @@
 // Offlayn ishlash uchun: fayllarni telefonga saqlaydi.
-const CACHE = 'qirolik-v1';
+// Yangilanganda CACHE raqamini o'zgartiring (v2, v3, ...), shunda telefon yangi fayllarni oladi.
+const CACHE = 'qirolik-v2';
 const FILES = [
   './',
   './index.html',
@@ -13,8 +14,13 @@ self.addEventListener('install', e => {
   self.skipWaiting();
 });
 
+// Eski keshlarni o'chiradi
 self.addEventListener('activate', e => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
 // Avval keshdan, bo'lmasa internetdan olib, keshga yozadi
