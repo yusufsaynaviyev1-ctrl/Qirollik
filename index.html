@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#2d5a27">
+  <title>Qirollik</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; touch-action: none; font-family: sans-serif; }
+    canvas { display: block; }
+    #joyBase, #joyKnob {
+      position: fixed; border-radius: 50%; pointer-events: none; display: none;
+    }
+    #joyBase { width: 120px; height: 120px; background: rgba(255,255,255,0.2); border: 2px solid rgba(255,255,255,0.5); transform: translate(-50%, -50%); }
+    #joyKnob { width: 50px; height: 50px; background: rgba(255,255,255,0.6); transform: translate(-50%, -50%); }
+    #settingsBtn {
+      position: fixed; top: 12px; right: 12px; padding: 8px 14px; font-size: 16px;
+      background: rgba(0,0,0,0.5); color: #fff; border: none; border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div id="joyBase"></div>
+  <div id="joyKnob"></div>
+  <button id="settingsBtn">Sozlama</button>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="game.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+</body>
+</html>
