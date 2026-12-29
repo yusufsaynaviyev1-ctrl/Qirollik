@@ -58,7 +58,52 @@ const HOUSES = [];      // uylar (kravatlar bilan)
 // ===== 2-bosqich sozlamalari =====
 const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
-const state = { food: 30, wood: 20, stone: 10, inv: { ketmon: 0, kravat: 0 }, crafts: [] };   // ombor: ovqat (10 aholi uchun zaxira), sinov uchun yog'och va tosh
+const SLOT_MAX = 16;   // inventar katagi (16 ta katak)
+const STACK_MAX = 16;  // bitta katakda bir turdan eng ko'p 16 ta
+const state = { food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null) };
+
+function countItem(type) {
+  let n = 0;
+  for (const s of state.slots) if (s && s.type === type) n += s.count;
+  return n;
+}
+
+function addItem(type, n) {
+  let left = n;
+  for (const s of state.slots) {
+    if (left <= 0) break;
+    if (s && s.type === type && s.count < STACK_MAX) {
+      const add = Math.min(STACK_MAX - s.count, left);
+      s.count += add;
+      left -= add;
+    }
+  }
+  for (let i = 0; i < state.slots.length && left > 0; i++) {
+    if (!state.slots[i]) {
+      const add = Math.min(STACK_MAX, left);
+      state.slots[i] = { type, count: add };
+      left -= add;
+    }
+  }
+  renderInventory();
+  return left === 0;
+}
+
+function removeItem(type, n) {
+  if (countItem(type) < n) return false;
+  let left = n;
+  for (let i = state.slots.length - 1; i >= 0 && left > 0; i--) {
+    const s = state.slots[i];
+    if (s && s.type === type) {
+      const t = Math.min(s.count, left);
+      s.count -= t;
+      left -= t;
+      if (s.count === 0) state.slots[i] = null;
+    }
+  }
+  renderInventory();
+  return true;
+}   // ombor: ovqat (10 aholi uchun zaxira), sinov uchun yog'och va tosh
 
 function brickMat(len, h) {
   let map = null;
@@ -639,13 +684,13 @@ function openCraftMenu() {
     const r = RECIPES[key];
     const btn = document.createElement('button');
     btn.textContent = r.name + ' (' + r.wood + ' yog\'och' + (r.stone ? ', ' + r.stone + ' tosh' : '') + ', ' + r.time + ' soniya)';
-    btn.disabled = !(state.wood >= r.wood && state.stone >= r.stone);
+    btn.disabled = !(countItem('wood') >= r.wood && countItem('stone') >= r.stone);
     btn.style.cssText = 'display:block;width:100%;margin:6px 0;padding:10px;font-size:15px;';
     btn.addEventListener('click', () => startCraft(key));
     craftMenu.appendChild(btn);
   }
   const inv = document.createElement('div');
-  inv.textContent = 'Tayyor: ketmon ' + state.inv.ketmon + ', kravat ' + state.inv.kravat;
+  inv.textContent = 'Inventarda: ketmon ' + countItem('ketmon') + ', kravat ' + countItem('kravat');
   inv.style.cssText = 'margin-top:8px;font-size:14px;';
   craftMenu.appendChild(inv);
   const close = document.createElement('button');
@@ -658,16 +703,80 @@ function openCraftMenu() {
 
 function startCraft(key) {
   const r = RECIPES[key];
-  if (state.wood < r.wood || state.stone < r.stone) {
+  if (countItem('wood') < r.wood || countItem('stone') < r.stone) {
     showMsg('Resurs yetmaydi.');
     return;
   }
-  state.wood -= r.wood;
-  state.stone -= r.stone;
+  removeItem('wood', r.wood);
+  if (r.stone) removeItem('stone', r.stone);
   state.crafts.push({ key, left: r.time });
   showMsg(r.name + ' yasalmoqda...');
   craftMenu.style.display = 'none';
 }
+
+// ===== Inventar: pastda 4 katak doim, "Inventar" bosilsa 16 katak =====
+const hotbar = document.createElement('div');
+hotbar.style.cssText = 'position:fixed;bottom:100px;left:50%;transform:translateX(-50%);display:flex;gap:6px;';
+document.body.appendChild(hotbar);
+const hotSlots = [];
+for (let i = 0; i < 4; i++) {
+  const d = document.createElement('div');
+  d.style.cssText = 'width:60px;height:60px;background:rgba(0,0,0,0.55);border:2px solid rgba(255,255,255,0.6);' +
+    'border-radius:8px;color:#fff;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
+  hotbar.appendChild(d);
+  hotSlots.push(d);
+}
+
+const invBtn = document.createElement('button');
+invBtn.textContent = 'Inventar';
+invBtn.style.cssText = 'position:fixed;top:92px;right:12px;padding:8px 14px;font-size:16px;' +
+  'background:rgba(0,0,0,0.5);color:#fff;border:none;border-radius:8px;';
+document.body.appendChild(invBtn);
+
+const invPanel = document.createElement('div');
+invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.88);' +
+  'color:#fff;padding:14px;border-radius:12px;display:none;';
+document.body.appendChild(invPanel);
+
+const ITEM_LABEL = { wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat' };
+
+function renderSlot(el, s) {
+  el.innerHTML = '';
+  if (!s) return;
+  const name = document.createElement('div');
+  name.textContent = ITEM_LABEL[s.type] || s.type;
+  const cnt = document.createElement('div');
+  cnt.textContent = s.count;
+  cnt.style.cssText = 'font-weight:bold;font-size:15px;';
+  el.appendChild(name);
+  el.appendChild(cnt);
+}
+
+function renderInventory() {
+  for (let i = 0; i < 4; i++) renderSlot(hotSlots[i], state.slots[i]);
+  if (invPanel.style.display !== 'block') return;
+  invPanel.innerHTML = '';
+  const grid = document.createElement('div');
+  grid.style.cssText = 'display:grid;grid-template-columns:repeat(4,68px);gap:6px;';
+  for (let i = 0; i < SLOT_MAX; i++) {
+    const d = document.createElement('div');
+    d.style.cssText = 'width:68px;height:68px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.4);' +
+      'border-radius:6px;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
+    renderSlot(d, state.slots[i]);
+    grid.appendChild(d);
+  }
+  invPanel.appendChild(grid);
+  const close = document.createElement('button');
+  close.textContent = 'Yopish';
+  close.style.cssText = 'display:block;width:100%;margin-top:10px;padding:10px;font-size:15px;';
+  close.addEventListener('click', () => { invPanel.style.display = 'none'; });
+  invPanel.appendChild(close);
+}
+
+invBtn.addEventListener('click', () => {
+  invPanel.style.display = invPanel.style.display === 'block' ? 'none' : 'block';
+  renderInventory();
+});
 
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
@@ -918,9 +1027,9 @@ function update(dt) {
   for (const c of [...state.crafts]) {
     c.left -= dt;
     if (c.left <= 0) {
-      state.inv[c.key]++;
       state.crafts.splice(state.crafts.indexOf(c), 1);
-      showMsg(RECIPES[c.key].name + ' tayyor!');
+      if (addItem(c.key, 1)) showMsg(RECIPES[c.key].name + ' tayyor!');
+      else showMsg('Inventar to\'la!');
     }
   }
 
@@ -979,7 +1088,7 @@ function update(dt) {
   }
 
   // Holat paneli va xabar vaqti
-  hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + state.wood + '   Tosh: ' + state.stone +
+  hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
     '   Aholi: ' + NPCS.length +
     '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
   if (toastTimer > 0) {
@@ -1027,6 +1136,8 @@ async function init() {
     loadTex('window.png'),
     ...FRAME_NAMES.map(n => loadTex(n + '.png'))
   ]);
+  addItem('wood', 20);
+  addItem('stone', 10);
   brickTex = textures[0];
   doorTex = textures[1];
   windowTex = textures[2];
