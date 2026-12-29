@@ -981,6 +981,7 @@ function updateDig(dt) {
 
 // ===== Dehqonchilik: tomorqa, bug'doy, hosil =====
 const GROW_TIME = 600;          // bug'doy pishishi (sekund) = 2 kun
+const FIELD_MAX = 10;           // tomorqa kvadratlarining eng ko'p soni (keyin o'zgartirish mumkin)
 const fieldState = new Map();   // "x,z" -> { s: 'chopilgan'|'ekilgan'|'pishgan', grow }
 const fieldMeshes = new Map();  // "x,z" -> mesh
 
@@ -1005,10 +1006,13 @@ function isFieldCell(x, z) {
   if (z === RIVER.z && x >= RIVER.x0 && x <= RIVER.x1) return false;
   if (houseAt(x, z)) return false;
   if (Math.abs(x) < PH.half && Math.abs(z) < PH.half) return false;
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const nx = x + dx, nz = z + dz;
-    if (waterSet.has(cellKey(nx, nz))) return true;
-    if (nz === RIVER.z && nx >= RIVER.x0 && nx <= RIVER.x1) return true;
+  // Suvdan 2 kvadratgacha uzoqlikda bo'lsa bo'ladi
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      const nx = x + dx, nz = z + dz;
+      if (waterSet.has(cellKey(nx, nz))) return true;
+      if (nz === RIVER.z && nx >= RIVER.x0 && nx <= RIVER.x1) return true;
+    }
   }
   return false;
 }
@@ -1023,12 +1027,13 @@ function allFieldCells() {
     if (isFieldCell(x, z)) out.push({ x, z });
   };
   for (let x = RIVER.x0; x <= RIVER.x1; x++) {
-    consider(x, RIVER.z - 1);
-    consider(x, RIVER.z + 1);
+    for (const dz of [-2, -1, 1, 2]) consider(x, RIVER.z + dz);
   }
   for (const k of waterSet) {
     const [x, z] = k.split(',').map(Number);
-    consider(x + 1, z); consider(x - 1, z); consider(x, z + 1); consider(x, z - 1);
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) consider(x + dx, z + dz);
+    }
   }
   return out;
 }
@@ -1074,11 +1079,15 @@ function farmerUpdate(npc, dt) {
       if (o !== npc && o.farm && o.farm.phase !== 'seek') busy.add(cellKey(o.farm.tx, o.farm.tz));
     }
     // Avval pishgan bug'doy, keyin ishlanmagan yoki ekilmagan maydon
+    // Tomorqa hajmi cheklangan: mavjud va rejalashtirilgan kvadratlar soni
+    let planned = fieldState.size;
+    for (const k of busy) if (!fieldState.has(k)) planned++;
     let best = null, bestD = 1e9, bestKind = null;
     for (const c of allFieldCells()) {
       const k = cellKey(c.x, c.z);
       if (busy.has(k)) continue;
       const st = fieldState.get(k);
+      if (!st && planned >= FIELD_MAX) continue;   // yangi maydon ochish limitga yetdi
       let kind = null;
       if (st && st.s === 'pishgan') kind = 'harvest';
       else if (!st || st.s === 'chopilgan') kind = st ? 'plant' : 'plow';
