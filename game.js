@@ -42,6 +42,8 @@ const soldTex = {};   // askar kadrlari
 const soldFlip = {};  // askar ko'zgu kadrlari
 const yovTex = {};    // dushman (yovuz) kadrlari
 const yovFlip = {};   // dushman ko'zgu kadrlari
+const guardTex = {};  // qorovul kadrlari (idle, walk, look, alarm)
+const guardFlip = {}; // qorovul ko'zgu kadrlari
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
 
 // Animatsiya kadrlari
@@ -345,7 +347,7 @@ function makeActor(x, z) {
   sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
-  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false, soldier: false, yovuz: false };
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false, soldier: false, yovuz: false, guard: false };
   applyFrame(actor);
   return actor;
 }
@@ -353,7 +355,9 @@ function makeActor(x, z) {
 function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
-  const set = a.yovuz
+  const set = a.guard
+    ? (a.flip ? guardFlip : guardTex)
+    : a.yovuz
     ? (a.flip ? yovFlip : yovTex)
     : a.soldier
     ? (a.flip ? soldFlip : soldTex)
@@ -362,6 +366,11 @@ function applyFrame(a) {
       : (a.flip ? flipTex : frameTex);
   a.sprite.material.map = set[name] || null;
   a.sprite.material.needsUpdate = true;
+}
+
+function setLook(a, key, on) {
+  a[key] = on;
+  applyFrame(a);
 }
 
 function setFarmer(a, on) {
@@ -894,6 +903,8 @@ function cancelJob(npc) {
   npc.job = null;
   npc.plots.clear();
   setFarmer(npc.actor, false);
+  setLook(npc.actor, 'soldier', false);
+  setLook(npc.actor, 'guard', false);
   npcMenu.style.display = 'none';
   if (was === 'dehqon') {
     if (addItem('ketmon', 1)) showMsg('Kasb bekor qilindi, ketmon sizga qaytdi.');
@@ -1167,6 +1178,7 @@ let nextEnemyAt = ENEMY_INTERVAL;
 
 function giveGuard(npc) {
   npc.job = 'qorovul';
+  setLook(npc.actor, 'guard', true);
   npcMenu.style.display = 'none';
   showMsg('Aholi qorovul bo\'ldi.');
 }
@@ -1234,6 +1246,7 @@ function giveWeapon(npc) {
     return;
   }
   npc.job = 'askar';
+  setLook(npc.actor, 'soldier', true);
   npc.hp = 20;
   npc.cd = 0;
   npcMenu.style.display = 'none';
@@ -1804,6 +1817,10 @@ async function init() {
       yovFlip[n] = f;
     }
   });
+
+  const guardNames = ['idle', 'walk', 'look', 'alarm'];
+  const guardLoaded = await Promise.all(guardNames.map(n => loadTex('qorovul_' + n + '.png')));
+  guardNames.forEach((n, i) => { guardTex[n] = guardLoaded[i]; });
 
   bedModel = await loadBedModel();
   wallModel = await loadNamedModel('wall.glb');

@@ -1,6 +1,6 @@
 // Offlayn ishlash uchun: fayllarni telefonga saqlaydi.
 // Yangilanganda CACHE raqamini o'zgartiring (v5, v6, ...), shunda telefon yangi fayllarni oladi.
-const CACHE = 'qirolik-v12';
+const CACHE = 'qirolik-v13';
 const FILES = [
   './',
   './index.html',
@@ -42,6 +42,10 @@ const FILES = [
   './yovuz_run2.png',
   './yovuz_run3.png',
   './yovuz_run4.png',
+  './qorovul_idle.png',
+  './qorovul_walk.png',
+  './qorovul_look.png',
+  './qorovul_alarm.png',
   './idle.png',
   './walk1.png',
   './walk2.png',
