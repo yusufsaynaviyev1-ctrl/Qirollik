@@ -2243,6 +2243,9 @@ async function init() {
 
   spawnNPCs();
   showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
+  if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
+  else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
+  else setTimeout(() => showMsg('Daraxt va tosh modellari yuklandi.'), 3500);
   requestAnimationFrame(animate);
 }
 // ===== Tugmalar joylashuvi va Sozlama menyusi =====
