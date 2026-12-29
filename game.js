@@ -336,7 +336,7 @@ function applyFacing(actor, screenX) {
 
 // ===== Qahramonning 2 qavatli uyi (markazda) =====
 const PH = { half: 5, H1: 3.5, H2: 7 };
-const STAIRS = { x0: 1.0, x1: 4.0, z0: 2.5, z1: 4.8, rise: 3.5 };
+const STAIRS = { x0: 1.5, x1: 3.7, z0: 2.0, z1: 4.0, rise: 3.5 };
 let playerFloor = 0;   // 0 = pastki qavat, 1 = yuqori qavat
 
 function inStairs(x, z) {
