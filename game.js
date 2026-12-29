@@ -58,7 +58,7 @@ const HOUSES = [];      // uylar (kravatlar bilan)
 // ===== 2-bosqich sozlamalari =====
 const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
-const state = { food: 12 };       // ombordagi ovqat
+const state = { food: 30 };       // ombordagi ovqat (10 aholi uchun boshlang'ich zaxira)
 
 function brickMat(len, h) {
   let map = null;
@@ -573,8 +573,10 @@ window.addEventListener('resize', () => {
 
 // Test uchun 3 ta odam (aholi). Har biri uy atrofida aylanadi.
 function spawnNPCs() {
-  const spots = [[4, -4], [-10, 4], [14, 6]];
-  for (const [x, z] of spots) {
+  for (let i = 0; i < 10; i++) {
+    const h = HOUSES[i % HOUSES.length];
+    const side = i < HOUSES.length ? -1 : 1;   // bir uyda ikki aholi bo'lsa, ikkalasi ajralib turadi
+    const x = h.x + side, z = h.z + 4;
     const actor = makeActor(x, z);
     const npc = {
       actor, mesh: actor.sprite,
@@ -835,6 +837,9 @@ async function init() {
 
   makeHouse(10, -10);
   makeHouse(-15, 12);
+  makeHouse(-6, -16);
+  makeHouse(20, 6);
+  makeHouse(-24, -4);
 
   // Qabulchi (sariq tusli) va ombor sandig'i
   receptionist = makeActor(4, -9);
@@ -847,7 +852,7 @@ async function init() {
   scene.add(chestMesh);
 
   spawnNPCs();
-  showMsg('Ovqat: 12 ta. Aholiga kravat va ovqat kerak.');
+  showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   requestAnimationFrame(animate);
 }
 init();
