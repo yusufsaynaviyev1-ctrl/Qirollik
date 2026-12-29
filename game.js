@@ -232,7 +232,7 @@ function tickAnim(a, dt, state) {
 
 // Rasm qaysi tomonga qaraganini ko'rsatadi: true = o'ngga qaragan.
 // Agar o'ngga yurganda teskari ko'rinsa, buni false ga o'zgartiring.
-const SOURCE_FACES_RIGHT = true;
+const SOURCE_FACES_RIGHT = false;
 const SPRITE_W = 1.18;
 
 // Harakat ekrandagi o'ng/chap yo'nalishiga qarab rasmni ko'zgu qiladi
