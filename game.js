@@ -890,6 +890,7 @@ npcMenu.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50
   'color:#fff;padding:16px;border-radius:12px;display:none;min-width:250px;font-size:15px;';
 document.body.appendChild(npcMenu);
 let nearNpc = null;
+let menuNpc = null;   // aholi menyusi qaysi odamga tegishli
 
 function makeMenuBtn(text, enabled, onClick) {
   const b = document.createElement('button');
@@ -901,6 +902,7 @@ function makeMenuBtn(text, enabled, onClick) {
 }
 
 function openNpcMenu(npc) {
+  menuNpc = npc;
   npcMenu.innerHTML = '';
   const title = document.createElement('div');
   title.textContent = 'Aholi #' + (NPCS.indexOf(npc) + 1) + (npc.job === 'dehqon' ? ' (dehqon)' : ' (kasbsiz)');
@@ -1246,7 +1248,7 @@ function removeEnemy(e) {
 function updateEnemies(dt) {
   gameTime += dt;
   if (gameTime >= nextEnemyAt) {
-    for (let i = 0; i < 3; i++) spawnEnemy();   // har to'lqinda 3 ta yovuz
+    for (let i = 0; i < 2; i++) spawnEnemy();   // har to'lqinda 2 ta raqib askar (yovuz)
     nextEnemyAt += ENEMY_INTERVAL;
     showMsg('Dushman yaqinlashmoqda!');
   }
@@ -1719,6 +1721,92 @@ function takeFromChest() {
   showMsg(total > 0 ? 'Sandiqdan ' + total + ' ta resurs olindi.' : 'Sandiq bo\'sh.');
 }
 
+// ===== Tashqaridan yangi aholi =====
+const NEWCOMER_INTERVAL = 180;   // har 3 daqiqada (real vaqt sekundida)
+const NEWCOMER_COST = 5;         // qabul qilish narxi (ovqat)
+const newcomers = [];
+let nextNewcomerAt = NEWCOMER_INTERVAL;
+let nearNewcomer = null;
+
+function freeBedExists() {
+  return HOUSES.some(h => h.bedsUsed < h.beds);
+}
+
+function spawnNewcomer() {
+  const ang = Math.random() * Math.PI * 2;
+  const x = Math.cos(ang) * 50, z = Math.sin(ang) * 50;
+  const actor = makeActor(x, z);
+  newcomers.push({ actor, x, z, life: 0 });
+}
+
+function removeNewcomer(nc) {
+  scene.remove(nc.actor.sprite);
+  const i = newcomers.indexOf(nc);
+  if (i >= 0) newcomers.splice(i, 1);
+}
+
+function updateNewcomers(dt) {
+  if (gameTime >= nextNewcomerAt) {
+    spawnNewcomer();
+    nextNewcomerAt += NEWCOMER_INTERVAL;
+    showMsg('Tashqaridan yangi odam keldi.');
+  }
+  nearNewcomer = null;
+  for (const nc of [...newcomers]) {
+    nc.life += dt;
+    const dx = player.position.x - nc.x, dz = player.position.z - nc.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 3) {
+      // Bo'sh kravat bo'lmasa, odam ketadi
+      if (!freeBedExists()) {
+        showMsg('Yangi odam joy yo\'qligini bilib, ketib qoldi.');
+        removeNewcomer(nc);
+        continue;
+      }
+      nearNewcomer = nc;
+      continue;
+    }
+    if (nc.life > 120) {
+      removeNewcomer(nc);
+      continue;
+    }
+    const step = Math.min(1.2 * dt, d);
+    nc.x += dx / d * step;
+    nc.z += dz / d * step;
+    nc.actor.sprite.position.set(nc.x, 0, nc.z);
+    tickAnim(nc.actor, dt, 'walk');
+  }
+}
+
+// Yangi odamni qabul qilish: 5 ovqat, unga kravat beriladi
+function acceptNewcomer() {
+  const nc = nearNewcomer;
+  if (!nc) return;
+  if (state.food < NEWCOMER_COST) {
+    showMsg('Ovqat yetarli emas (' + NEWCOMER_COST + ' kerak).');
+    return;
+  }
+  if (!freeBedExists()) {
+    showMsg('Bo\'sh kravat yo\'q.');
+    return;
+  }
+  state.food -= NEWCOMER_COST;
+  removeNewcomer(nc);
+  const actor = makeActor(nc.x, nc.z);
+  const npc = {
+    actor, mesh: actor.sprite,
+    home: new THREE.Vector2(nc.x, nc.z),
+    target: new THREE.Vector2(nc.x, nc.z),
+    wait: 0, hasBed: false, houseRef: null,
+    hungry: false, weak: false, weakTime: 0, cool: 0, dead: false,
+    nextMeal: Math.random() * DAY, job: null, plots: new Set(), hp: 20
+  };
+  assignBed(npc);
+  pickTarget(npc);
+  NPCS.push(npc);
+  showMsg('Yangi aholi qabul qilindi (-' + NEWCOMER_COST + ' ovqat).');
+}
+
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
   const g = new THREE.Group();
@@ -1817,6 +1905,8 @@ function doAction(kind) {
     strikeEnemy();
   } else if (kind === 'chest') {
     takeFromChest();
+  } else if (kind === 'newcomer') {
+    acceptNewcomer();
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -2058,11 +2148,12 @@ function update(dt) {
   if (state.held === 'kravat' && houseAt(player.position.x, player.position.z)) kind = 'place';
   if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
   if (!kind && Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z) < 2.5 && playerFloor === 0) kind = 'chest';
+  if (nearNewcomer) kind = 'newcomer';
   if (!state.dead && enemies.some(e => dist2(player.position.x, player.position.z, e.x, e.z) < 2.5)) kind = 'strike';
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -2089,6 +2180,17 @@ function update(dt) {
   updateEnemies(dt);
   updateCombat(dt);
   updateNodes(dt);
+  updateNewcomers(dt);
+
+  // Uzoqlashsangiz, menyular yopiladi
+  if (npcMenu.style.display === 'block' && menuNpc) {
+    const d = Math.hypot(player.position.x - menuNpc.mesh.position.x, player.position.z - menuNpc.mesh.position.z);
+    if (d > 3) npcMenu.style.display = 'none';
+  }
+  if (craftMenu.style.display === 'block' && usta) {
+    const d = Math.hypot(player.position.x - usta.sprite.position.x, player.position.z - usta.sprite.position.z);
+    if (d > 3) craftMenu.style.display = 'none';
+  }
 
   // Jon chizig'i
   hpFill.style.width = Math.max(0, Math.min(100, state.hp / PLAYER_HP * 100)) + '%';
@@ -2379,5 +2481,12 @@ registerMovable(invBtn, 'inv');
 registerMovable(interactBtn, 'interact');
 registerMovable(actionBtn, 'action');
 registerMovable(hotbar, 'hotbar');
+
+// Menyular ekranga sig'masa, tepaga-pastga aylanadi
+for (const el of [craftMenu, npcMenu, settingsPanel, invPanel]) {
+  el.style.maxHeight = '85vh';
+  el.style.overflowY = 'auto';
+  el.style.webkitOverflowScrolling = 'touch';
+}
 
 init();
