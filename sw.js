@@ -1,6 +1,6 @@
 // Offlayn ishlash uchun: fayllarni telefonga saqlaydi.
 // Yangilanganda CACHE raqamini o'zgartiring (v5, v6, ...), shunda telefon yangi fayllarni oladi.
-const CACHE = 'qirolik-v5';
+const CACHE = 'qirolik-v6';
 const FILES = [
   './',
   './index.html',
@@ -35,16 +35,16 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Avval keshdan, bo'lmasa internetdan olib, keshga yozadi
+// Avval internetdan yangisini oladi va keshga yozadi.
+// Internet bo'lmasa, keshdagi nusxani ko'rsatadi (oflayn ishlash shu orqali).
 self.addEventListener('fetch', e => {
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      if (cached) return cached;
-      return fetch(e.request).then(res => {
+    fetch(e.request)
+      .then(res => {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, copy));
         return res;
-      });
-    })
+      })
+      .catch(() => caches.match(e.request))
   );
 });
