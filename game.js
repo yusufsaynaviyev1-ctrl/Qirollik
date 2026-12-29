@@ -443,9 +443,20 @@ function stairY(x) {
   return t * STAIRS.rise;
 }
 
+// Qurilgan zina va tom
+const ROOF_Y = 3;
+let onBuilt = false;
+const builtAt = (kind, x, z) => BUILT.find(b => b.kind === kind && Math.abs(x - b.x) <= 1 && Math.abs(z - b.z) <= 1);
+function builtStairY(b, x, z) {
+  const d = b.axis[0] === 'x' ? x - b.x : z - b.z;
+  return ROOF_Y * Math.min(Math.max((b.axis[1] === '+' ? d + 1 : 1 - d) / 2, 0), 1);
+}
+
 // Qahramon bir nuqtadan ikkinchisiga o'tishi mumkinmi
 function canMove(fx, fz, tx, tz) {
   if (blocked(tx, tz, playerFloor, true)) return false;
+  const st = builtAt('zina', tx, tz);   // zinaga faqat pastki yoki yuqori uchidan kiriladi
+  if (st && Math.abs(builtStairY(st, tx, tz) - player.position.y) > 1) return false;
   // Yuqori qavatdan zinaga faqat yuqori uchi (sharq) tomondan kirish mumkin
   if (playerFloor === 1 && inStairs(tx, tz) && !inStairs(fx, fz) && fx < STAIRS.x1) return false;
   return true;
@@ -454,6 +465,15 @@ function canMove(fx, fz, tx, tz) {
 // Qahramon balandligi: zinada ko'tariladi, yuqori qavatda H1 da turadi
 function updatePlayerHeight() {
   const x = player.position.x, z = player.position.z;
+  const st = builtAt('zina', x, z);
+  const roof = player.position.y > 2.4 && builtAt('tom', x, z);
+  if (st || roof) {
+    player.position.y = st ? builtStairY(st, x, z) : ROOF_Y;
+    playerFloor = player.position.y > 1.5 ? 1 : 0;
+    onBuilt = true;
+    return;
+  }
+  if (onBuilt) { onBuilt = false; playerFloor = 0; }
   if (inStairs(x, z)) {
     const y = stairY(x);
     player.position.y = y;
@@ -735,7 +755,9 @@ const RECIPES = {
   bolta: { name: 'Bolta', wood: 3, stone: 1, time: 30 },
   devor: { name: 'Devor', wood: 0, stone: 2, time: 5 },
   darvoza: { name: 'Darvoza', wood: 1, stone: 3, time: 8 },
-  minora: { name: 'Minora', wood: 0, stone: 8, time: 15 }
+  minora: { name: 'Minora', wood: 0, stone: 8, time: 15 },
+  tom: { name: 'Tom', wood: 4, stone: 0, time: 8 },
+  zina: { name: 'Zina', wood: 4, stone: 0, time: 8 }
 };
 let usta = null;
 
@@ -809,7 +831,7 @@ invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-5
   'color:#fff;padding:14px;border-radius:12px;display:none;';
 document.body.appendChild(invPanel);
 
-const ITEM_LABEL = { devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
+const ITEM_LABEL = { tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
 
 function renderSlot(el, s) {
   el.innerHTML = '';
@@ -855,7 +877,11 @@ invBtn.addEventListener('click', () => {
 function pickFromSlot(i) {
   const s = state.slots[i];
   if (!s) return;
-  if (COST[s.type]) {
+  if (s.type === 'kirka') {
+    state.held = state.held === 'kirka' ? null : 'kirka';
+    invPanel.style.display = 'none';
+    showMsg(state.held ? 'Kirka qo\'lingizda. Devor oldida "Buzish" tugmasini bosing.' : 'Kirka qo\'yildi.');
+  } else if (COST[s.type]) {
     state.held = s.type;
     invPanel.style.display = 'none';
     showMsg('Joyni tanlab, "Qurish" tugmasini bosing.');
@@ -1917,7 +1943,9 @@ function kill(npc) {
 }
 
 function doAction(kind) {
-  if (kind === 'build') {
+  if (kind === 'demolish') {
+    demolish();
+  } else if (kind === 'build') {
     build(state.held);
   } else if (kind === 'reception') {
     const weakOnes = NPCS.filter(n => n.weak);
@@ -2184,9 +2212,10 @@ function update(dt) {
   if (nearNewcomer) kind = 'newcomer';
   if (!state.dead && enemies.some(e => dist2(player.position.x, player.position.z, e.x, e.z) < 2.5)) kind = 'strike';
   if (updateGhost() && kind !== 'strike') kind = 'build';
+  if (state.held === 'kirka' && countItem('kirka') > 0 && playerFloor === 0 && nearBuilt() && kind !== 'strike') kind = 'demolish';
   nearAction = kind;
   if (kind) {
-    actionBtn.textContent = kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
+    actionBtn.textContent = kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
       : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
@@ -2590,7 +2619,7 @@ for (const el of [craftMenu, npcMenu, settingsPanel, invPanel]) {
 
 // ===== Qurilish: devor, darvoza, minora =====
 const BUILT = [];
-const COST = { devor: 2, darvoza: 3, minora: 8 };
+const COST = { devor: 2, darvoza: 3, minora: 8, tom: 1, zina: 1 };
 
 // Qahramon oldidagi qurish joyi
 function spot(kind) {
@@ -2598,6 +2627,11 @@ function spot(kind) {
   const px = player.position.x + fx * 2, pz = player.position.z + fz * 2;
   const axis = Math.abs(fx) > Math.abs(fz) ? 'z' : 'x';
   const odd = v => 2 * Math.floor(v / 2) + 1, even = v => 2 * Math.round(v / 2);
+  if (kind === 'tom') return { x: even(px), z: even(pz), axis: 'x' };
+  if (kind === 'zina') {
+    const dir = axis === 'z' ? (fx > 0 ? 'x+' : 'x-') : (fz > 0 ? 'z+' : 'z-');   // yuzingiz tomonga ko'tariladi
+    return { x: even(px), z: even(pz), axis: dir };
+  }
   if (kind === 'minora') return { x: odd(px), z: odd(pz), axis };
   return axis === 'x' ? { x: even(px), z: odd(pz), axis } : { x: odd(px), z: even(pz), axis };
 }
@@ -2607,7 +2641,8 @@ function build(kind) {
   if (playerFloor !== 0) return showMsg('Faqat yerda qurish mumkin.');
   const { x, z, axis } = spot(kind);
   if (BUILT.some(b => b.x === x && b.z === z) || (kind !== 'minora' && blocked(x, z, 0))) return showMsg('Bu yer band.');
-  if (Math.hypot(player.position.x - x, player.position.z - z) < (kind === 'minora' ? 1.8 : 0.8)) return showMsg('Biroz orqaga turing.');
+  if ((kind === 'tom' || kind === 'zina') && Math.abs(x) < PH.half + 1 && Math.abs(z) < PH.half + 1) return showMsg('Uyingiz ustiga qurib bo\'lmaydi.');
+  if (kind !== 'tom' && Math.hypot(player.position.x - x, player.position.z - z) < (kind === 'minora' ? 1.8 : kind === 'zina' ? 1.2 : 0.8)) return showMsg('Biroz orqaga turing.');
   removeItem(kind, 1);
   makeBuilding(kind, x, z, axis);
   if (countItem(kind) === 0) state.held = null;
@@ -2645,7 +2680,22 @@ function updateGhost() {
 
 function makeBuilding(kind, cx, cz, axis) {
   const group = new THREE.Group(), start = OBSTACLES.length;
-  if (kind === 'minora') {
+  if (kind === 'tom' || kind === 'zina') {
+    const mat = new THREE.MeshLambertMaterial({ color: kind === 'tom' ? 0x8b3a2b : 0xb08a5a });
+    if (kind === 'tom') {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.2, 2.3), mat);
+      m.position.set(cx, ROOF_Y - 0.1, cz);
+      group.add(m);
+    } else {
+      const sign = axis[1] === '+' ? 1 : -1;
+      for (let i = 0; i < 8; i++) {
+        const h = ROOF_Y * (i + 1) / 8, off = sign * (-0.875 + i * 0.25);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(axis[0] === 'x' ? 0.25 : 1.8, h, axis[0] === 'x' ? 1.8 : 0.25), mat);
+        m.position.set(cx + (axis[0] === 'x' ? off : 0), h / 2, cz + (axis[0] === 'x' ? 0 : off));
+        group.add(m);
+      }
+    }
+  } else if (kind === 'minora') {
     const mat = new THREE.MeshLambertMaterial({ color: 0x9e9e9e });
     const body = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.15, 6, 10), mat);
     body.position.set(cx, 3, cz);
@@ -2656,16 +2706,23 @@ function makeBuilding(kind, cx, cz, axis) {
   } else {
     const fixed = axis === 'x' ? cz : cx, mid = axis === 'x' ? cx : cz;
     const gate = kind === 'darvoza' ? [{ x0: mid - 0.7, x1: mid + 0.7, y1: 2.6, kind: 'door' }] : [];
-    buildWall(group, axis, fixed, mid - 1, mid + 1, gate, 3);
+    const first = OBSTACLES.length;
+    buildWall(group, axis, fixed, mid - 1, mid + 1, gate, ROOF_Y);
+    OBSTACLES.slice(first).forEach(o => o.floor = 0);   // tom ustida yurishga xalaqit bermaydi
   }
   scene.add(group);
   BUILT.push({ kind, axis, x: cx, z: cz, group, obs: OBSTACLES.slice(start), cost: COST[kind] });
 }
 
-function demolish() {
+function nearBuilt() {
   const d = b => Math.hypot(player.position.x - b.x, player.position.z - b.z);
   const b = BUILT.slice().sort((p, q) => d(p) - d(q))[0];
-  if (!b || d(b) > 4) return showMsg('Yaqinda buzadigan narsa yo\'q.');
+  return b && d(b) < 2.5 ? b : null;
+}
+
+function demolish() {
+  const b = nearBuilt();
+  if (!b || state.held !== 'kirka' || countItem('kirka') < 1) return;
   scene.remove(b.group);
   for (const o of b.obs) OBSTACLES.splice(OBSTACLES.indexOf(o), 1);
   BUILT.splice(BUILT.indexOf(b), 1);
@@ -2676,7 +2733,7 @@ function demolish() {
 // Faqat devor qo'lda turganda ko'rinadigan tugmalar
 const holdBar = document.createElement('div');
 holdBar.style.cssText = 'position:fixed;right:10px;top:35%;display:none;';
-for (const [text, fn] of [['Bekor', () => { state.held = null; }], ['Buzish', demolish]]) {
+for (const [text, fn] of [['Bekor', () => { state.held = null; }]]) {
   const b = document.createElement('button');
   b.textContent = text;
   b.style.cssText = 'display:block;width:90px;margin:4px 0;padding:10px;font-size:14px;';
