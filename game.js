@@ -36,6 +36,8 @@ let bedModel = null;   // bed.glb (Kenney, CC0)
 let wallModel = null;  // wall.glb (Kenney, CC0)
 const frameTex = {};
 const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
+const farmTex = {};   // dehqon kadrlari
+const farmFlip = {};  // dehqon ko'zgu kadrlari
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
 
 // Animatsiya kadrlari
@@ -60,7 +62,7 @@ const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
 const SLOT_MAX = 16;   // inventar katagi (16 ta katak)
 const STACK_MAX = 16;  // bitta katakda bir turdan eng ko'p 16 ta
-const state = { food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null) };
+const state = { food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null };
 
 function countItem(type) {
   let n = 0;
@@ -244,7 +246,7 @@ function makeBed(group, x, z, y = 0) {
   }
   wrap.position.set(x, y, z);
   group.add(wrap);
-  return {};
+  return { x, z };
 }
 
 // Skriptni dinamik yuklash (GLTFLoader uchun)
@@ -334,7 +336,7 @@ function makeActor(x, z) {
   sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
-  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false };
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false };
   applyFrame(actor);
   return actor;
 }
@@ -342,9 +344,16 @@ function makeActor(x, z) {
 function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
-  const src = a.flip ? flipTex : frameTex;
-  a.sprite.material.map = src[name] || null;
+  const set = a.farmer
+    ? (a.flip ? farmFlip : farmTex)
+    : (a.flip ? flipTex : frameTex);
+  a.sprite.material.map = set[name] || null;
   a.sprite.material.needsUpdate = true;
+}
+
+function setFarmer(a, on) {
+  a.farmer = on;
+  applyFrame(a);
 }
 
 // state: 'idle', 'walk' yoki 'run'
@@ -721,6 +730,7 @@ for (let i = 0; i < 4; i++) {
     'border-radius:8px;color:#fff;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
   hotbar.appendChild(d);
   hotSlots.push(d);
+  d.addEventListener('click', () => pickFromSlot(i));
 }
 
 const invBtn = document.createElement('button');
@@ -759,6 +769,7 @@ function renderInventory() {
     d.style.cssText = 'width:68px;height:68px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.4);' +
       'border-radius:6px;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
     renderSlot(d, state.slots[i]);
+    d.addEventListener('click', () => pickFromSlot(i));
     grid.appendChild(d);
   }
   invPanel.appendChild(grid);
@@ -773,6 +784,97 @@ invBtn.addEventListener('click', () => {
   invPanel.style.display = invPanel.style.display === 'block' ? 'none' : 'block';
   renderInventory();
 });
+
+// ===== Kravatni qo'lga olish va uy ichiga qo'yish =====
+function pickFromSlot(i) {
+  const s = state.slots[i];
+  if (s && s.type === 'kravat') {
+    state.held = 'kravat';
+    showMsg('Kravat qo\'lingizda. Uy ichida "Qo\'yish" tugmasini bosing.');
+  }
+}
+
+// Qahramon aholi uyi ichidami (uy devorlari ichida)
+function houseAt(x, z) {
+  for (const h of HOUSES) {
+    if (Math.abs(x - h.x) < 2.5 && Math.abs(z - h.z) < 2.5) return h;
+  }
+  return null;
+}
+
+function placeBed() {
+  const px = player.position.x, pz = player.position.z;
+  const h = houseAt(px, pz);
+  if (!h) return;
+  for (const b of h.bedObjs) {
+    if (Math.hypot(b.x - px, b.z - pz) < 1.6) {
+      showMsg('Bu joyda kravat bor. Boshqa joy tanlang.');
+      return;
+    }
+  }
+  if (!removeItem('kravat', 1)) {
+    showMsg('Kravat yo\'q.');
+    state.held = null;
+    return;
+  }
+  const bed = makeBed(scene, px, pz);
+  h.bedObjs.push(bed);
+  h.beds++;
+  if (countItem('kravat') === 0) state.held = null;
+  showMsg('Kravat qo\'yildi. Bu uyda endi 1 joy ko\'proq.');
+}
+
+// ===== Aholi menyusi: ketmon berish, qurol (keyinroq), kasbni bekor qilish =====
+const npcMenu = document.createElement('div');
+npcMenu.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.88);' +
+  'color:#fff;padding:16px;border-radius:12px;display:none;min-width:250px;font-size:15px;';
+document.body.appendChild(npcMenu);
+let nearNpc = null;
+
+function makeMenuBtn(text, enabled, onClick) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.disabled = !enabled;
+  b.style.cssText = 'display:block;width:100%;margin:6px 0;padding:10px;font-size:15px;';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function openNpcMenu(npc) {
+  npcMenu.innerHTML = '';
+  const title = document.createElement('div');
+  title.textContent = 'Aholi #' + (NPCS.indexOf(npc) + 1) + (npc.job === 'dehqon' ? ' (dehqon)' : ' (kasbsiz)');
+  title.style.cssText = 'font-weight:bold;margin-bottom:10px;';
+  npcMenu.appendChild(title);
+  npcMenu.appendChild(makeMenuBtn('Ketmon berish', !npc.job && countItem('ketmon') > 0, () => giveHoe(npc)));
+  npcMenu.appendChild(makeMenuBtn('Qurol berish (keyinroq)', false, () => {}));
+  npcMenu.appendChild(makeMenuBtn('Kasbini bekor qilish', !!npc.job, () => cancelJob(npc)));
+  npcMenu.appendChild(makeMenuBtn('Yopish', true, () => { npcMenu.style.display = 'none'; }));
+  npcMenu.style.display = 'block';
+}
+
+function giveHoe(npc) {
+  if (!removeItem('ketmon', 1)) {
+    showMsg('Ketmon yo\'q.');
+    return;
+  }
+  npc.job = 'dehqon';
+  setFarmer(npc.actor, true);
+  npcMenu.style.display = 'none';
+  showMsg('Aholi dehqon bo\'ldi.');
+}
+
+function cancelJob(npc) {
+  if (!npc.job) return;
+  const was = npc.job;
+  npc.job = null;
+  setFarmer(npc.actor, false);
+  npcMenu.style.display = 'none';
+  if (was === 'dehqon') {
+    if (addItem('ketmon', 1)) showMsg('Kasb bekor qilindi, ketmon sizga qaytdi.');
+    else showMsg('Inventar to\'la, ketmon qaytmadi!');
+  }
+}
 
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
@@ -862,6 +964,10 @@ function doAction(kind) {
     for (const npc of weakOnes) raiseComplaint(npc);
   } else if (kind === 'workshop') {
     openCraftMenu();
+  } else if (kind === 'place') {
+    placeBed();
+  } else if (kind === 'npc') {
+    if (nearNpc) openNpcMenu(nearNpc);
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -891,6 +997,7 @@ function spawnNPCs() {
       weakTime: 0,
       cool: 0,
       dead: false,
+      job: null,            // null = kasbsiz, 'dehqon' = ketmonli dehqon
       nextMeal: Math.random() * DAY
     };
     assignBed(npc);
@@ -1059,9 +1166,19 @@ function update(dt) {
     const du = Math.hypot(player.position.x - usta.sprite.position.x, player.position.z - usta.sprite.position.z);
     if (du < bestD) { bestD = du; kind = 'workshop'; }
   }
+  let npcCand = null, npcD = 2.5;
+  for (const n of NPCS) {
+    const d = Math.hypot(player.position.x - n.mesh.position.x, player.position.z - n.mesh.position.z);
+    if (d < npcD) { npcD = d; npcCand = n; }
+  }
+  nearNpc = npcCand;
+  if (npcCand && (!kind || npcD < bestD)) { kind = 'npc'; bestD = npcD; }
+
+  if (state.held === 'kravat' && houseAt(player.position.x, player.position.z)) kind = 'place';
   nearAction = kind;
   if (kind) {
-    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Craft';
+    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish'
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -1150,6 +1267,18 @@ async function init() {
 
   // Qahramon kadrlari yuklangach, qayta qo'llaymiz
   applyFrame(playerActor);
+
+  const farmLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('dehqon_' + n + '.png')));
+  FRAME_NAMES.forEach((n, i) => {
+    farmTex[n] = farmLoaded[i];
+    if (farmLoaded[i]) {
+      const f = farmLoaded[i].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      farmFlip[n] = f;
+    }
+  });
 
   bedModel = await loadBedModel();
   wallModel = await loadNamedModel('wall.glb');
