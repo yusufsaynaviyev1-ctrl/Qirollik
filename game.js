@@ -336,7 +336,7 @@ function applyFacing(actor, screenX) {
 
 // ===== Qahramonning 2 qavatli uyi (markazda) =====
 const PH = { half: 4, H1: 3.5, H2: 7 };
-const STAIRS = { x0: 1.0, x1: 3.8, z0: 2.0, z1: 3.8, rise: 3.5 };
+const STAIRS = { x0: 0.8, x1: 3.0, z0: 2.0, z1: 3.8, rise: 3.5 };
 let playerFloor = 0;   // 0 = pastki qavat, 1 = yuqori qavat
 
 function inStairs(x, z) {
@@ -408,7 +408,7 @@ function buildPlayerHouse() {
   BUILD_FLOOR = undefined;
 
   // Yuqori qavat poli (zina teshigi bor)
-  const slabs = [[-half, half, -half, 2], [-half, 1, 2, half], [3.8, half, 2, half]];
+  const slabs = [[-half, half, -half, 2], [-half, STAIRS.x0, 2, half], [STAIRS.x1, half, 2, half]];
   for (const [a, b, c, d] of slabs) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, 0.2, d - c), slabMat);
     m.position.set((a + b) / 2, H1 - 0.1, (c + d) / 2);
