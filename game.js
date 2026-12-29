@@ -335,8 +335,8 @@ function applyFacing(actor, screenX) {
 }
 
 // ===== Qahramonning 2 qavatli uyi (markazda) =====
-const PH = { half: 4, H1: 3.5, H2: 7 };
-const STAIRS = { x0: 0.8, x1: 3.0, z0: 2.0, z1: 3.8, rise: 3.5 };
+const PH = { half: 5, H1: 3.5, H2: 7 };
+const STAIRS = { x0: 1.0, x1: 4.0, z0: 2.5, z1: 4.8, rise: 3.5 };
 let playerFloor = 0;   // 0 = pastki qavat, 1 = yuqori qavat
 
 function inStairs(x, z) {
@@ -408,7 +408,7 @@ function buildPlayerHouse() {
   BUILD_FLOOR = undefined;
 
   // Yuqori qavat poli (zina teshigi bor)
-  const slabs = [[-half, half, -half, 2], [-half, STAIRS.x0, 2, half], [STAIRS.x1, half, 2, half]];
+  const slabs = [[-half, half, -half, STAIRS.z0], [-half, STAIRS.x0, STAIRS.z0, half], [STAIRS.x1, half, STAIRS.z0, half]];
   for (const [a, b, c, d] of slabs) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, 0.2, d - c), slabMat);
     m.position.set((a + b) / 2, H1 - 0.1, (c + d) / 2);
@@ -417,7 +417,7 @@ function buildPlayerHouse() {
 
   // Zina (qiya)
   const sx = STAIRS.x1 - STAIRS.x0, sy = STAIRS.rise;
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(sx, sy), 0.2, 1.6), slabMat);
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(sx, sy), 0.2, STAIRS.z1 - STAIRS.z0), slabMat);
   ramp.position.set((STAIRS.x0 + STAIRS.x1) / 2, sy / 2, (STAIRS.z0 + STAIRS.z1) / 2);
   ramp.rotation.z = Math.atan2(sy, sx);
   g.add(ramp);
@@ -882,7 +882,8 @@ function update(dt) {
   }
 
   // Holat paneli va xabar vaqti
-  hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length;
+  hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length +
+    '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
   if (toastTimer > 0) {
     toastTimer -= dt;
     if (toastTimer <= 0) toast.style.display = 'none';
