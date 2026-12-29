@@ -2258,6 +2258,33 @@ function animate(now) {
   renderer.render(scene, camera);
 }
 
+// O't: bitta InstancedMesh, telefonga yengil
+function addGrass(count = 1800) {
+  const v = [], n = [];
+  for (const [dx, dz, h] of [[0, 0, 0.35], [0.12, 0.05, 0.25], [-0.1, 0.08, 0.28]]) {
+    v.push(dx - 0.04, 0, dz, dx + 0.04, 0, dz, dx * 1.5, h, dz);
+    n.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+  const grass = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x4e8f35, side: THREE.DoubleSide }), count);
+  const o = new THREE.Object3D();
+  const near = (x, z, cx, cz, r) => Math.abs(x - cx) < r && Math.abs(z - cz) < r;
+  let i = 0;
+  while (i < count) {
+    const x = Math.random() * 90 - 45, z = Math.random() * 90 - 45;
+    if (near(x, z, 0, 0, PH.half + 1) || near(x, z, WORKSHOP.x, WORKSHOP.z, 4) ||
+        HOUSES.some(h => near(x, z, h.x, h.z, 4)) || Math.abs(z - RIVER.z) < 3) continue;
+    o.position.set(x, 0, z);
+    o.rotation.y = Math.random() * Math.PI;
+    o.scale.setScalar(0.7 + Math.random() * 0.6);
+    o.updateMatrix();
+    grass.setMatrixAt(i++, o.matrix);
+  }
+  scene.add(grass);
+}
+
 // Ishga tushirish: avval rasmlar yuklanadi, keyin dunyo quriladi
 async function init() {
   const textures = await Promise.all([
@@ -2375,6 +2402,7 @@ async function init() {
   buildPlayerHouse();
   buildWorkshop();
   buildRiver();
+  addGrass();
   treeModel = await loadNamedModel('tree_default.glb');
   rockModel = await loadNamedModel('stone_largeA.glb');
   buildNodes();
@@ -2393,7 +2421,6 @@ async function init() {
   showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
   else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
-  else setTimeout(() => showMsg('Daraxt va tosh modellari yuklandi.'), 3500);
   requestAnimationFrame(animate);
 }
 // ===== Tugmalar joylashuvi va Sozlama menyusi =====
