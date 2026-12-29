@@ -485,6 +485,20 @@ function updatePlayerHeight() {
   }
 }
 
+// Devor ichiga tushib qolsa, eng yaqin bo'sh joyga chiqaradi
+function unstickPlayer() {
+  if (playerFloor !== 0) return;
+  const stuck = (x, z) => OBSTACLES.some(o => o.floor !== 1 && inBox(x, z, o, PLAYER_RADIUS));
+  const p = player.position;
+  if (!stuck(p.x, p.z)) return;
+  for (let r = 0.1; r <= 3; r += 0.1) {
+    for (let i = 0; i < 16; i++) {
+      const x = p.x + Math.cos(i * Math.PI / 8) * r, z = p.z + Math.sin(i * Math.PI / 8) * r;
+      if (!stuck(x, z)) { p.x = x; p.z = z; return; }
+    }
+  }
+}
+
 function buildPlayerHouse() {
   const { half, H1, H2 } = PH;
   const g = new THREE.Group();
@@ -2238,6 +2252,7 @@ function update(dt) {
     });
   }
 
+  unstickPlayer();
   updateDig(dt);
   updateFields(dt);
   updateEnemies(dt);
@@ -2705,7 +2720,7 @@ function makeBuilding(kind, cx, cz, axis) {
     OBSTACLES.push({ minX: cx - 1, maxX: cx + 1, minZ: cz - 1, maxZ: cz + 1 });
   } else {
     const fixed = axis === 'x' ? cz : cx, mid = axis === 'x' ? cx : cz;
-    const gate = kind === 'darvoza' ? [{ x0: mid - 0.7, x1: mid + 0.7, y1: 2.6, kind: 'door' }] : [];
+    const gate = kind === 'darvoza' ? [{ x0: mid - 0.85, x1: mid + 0.85, y1: 2.6, kind: 'door' }] : [];
     const first = OBSTACLES.length;
     buildWall(group, axis, fixed, mid - 1, mid + 1, gate, ROOF_Y);
     OBSTACLES.slice(first).forEach(o => o.floor = 0);   // tom ustida yurishga xalaqit bermaydi
