@@ -33,6 +33,7 @@ function loadTex(url) {
 }
 let brickTex = null, doorTex = null, windowTex = null;
 const frameTex = {};
+const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
 
 // Animatsiya kadrlari
@@ -201,7 +202,7 @@ function makeActor(x, z) {
   sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
-  const actor = { sprite, state: 'idle', t: 0, frame: 0 };
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false };
   applyFrame(actor);
   return actor;
 }
@@ -209,7 +210,8 @@ function makeActor(x, z) {
 function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
-  a.sprite.material.map = frameTex[name] || null;
+  const src = a.flip ? flipTex : frameTex;
+  a.sprite.material.map = src[name] || null;
   a.sprite.material.needsUpdate = true;
 }
 
@@ -239,7 +241,10 @@ const SPRITE_W = 1.18;
 function applyFacing(actor, screenX) {
   if (Math.abs(screenX) < 0.01) return;
   const mirror = (screenX < 0) === SOURCE_FACES_RIGHT;
-  actor.sprite.scale.x = mirror ? -SPRITE_W : SPRITE_W;
+  if (mirror !== actor.flip) {
+    actor.flip = mirror;
+    applyFrame(actor);
+  }
 }
 
 // Qahramon
@@ -554,7 +559,16 @@ async function init() {
   brickTex = textures[0];
   doorTex = textures[1];
   windowTex = textures[2];
-  FRAME_NAMES.forEach((n, i) => { frameTex[n] = textures[3 + i]; });
+  FRAME_NAMES.forEach((n, i) => {
+    frameTex[n] = textures[3 + i];
+    if (frameTex[n]) {
+      const f = frameTex[n].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      flipTex[n] = f;
+    }
+  });
 
   // Qahramon va odamlar kadrlari yuklangach, ularni qayta qo'llaymiz
   applyFrame(playerActor);
