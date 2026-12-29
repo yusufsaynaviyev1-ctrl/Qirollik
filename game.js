@@ -46,7 +46,9 @@ const ANIM = {
   walk: ['walk1', 'walk2', 'walk3', 'walk4'],
   run: ['run1', 'run2', 'run3', 'run4']
 };
-const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1 };
+const DIG_NAMES = ['dig1', 'dig2', 'dig3', 'dig4'];   // dehqon chopish kadrlari
+ANIM.dig = DIG_NAMES;
+const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1, dig: 0.25 };
 
 const WALL_H = 4;
 const WALL_T = 0.3;
@@ -876,6 +878,98 @@ function cancelJob(npc) {
   }
 }
 
+// ===== Asosiy ariq, kanal qazish va suv oqimi =====
+const RIVER = { x0: -30, x1: 30, z: 26 };   // asosiy ariq: doim suvli, o'zgarmas
+const dugCells = new Map();                  // "x,z" -> kanal yoki qazilgan yer (mesh)
+const waterSet = new Set();                  // suv yetib kelgan kvadratlar
+const cellKey = (x, z) => x + ',' + z;
+state.dig = null;                            // hozirgi qazish jarayoni
+
+function buildRiver() {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(RIVER.x1 - RIVER.x0 + 1, 1),
+    new THREE.MeshLambertMaterial({ color: 0x3aa0ff })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.set((RIVER.x0 + RIVER.x1) / 2, 0.04, RIVER.z);
+  scene.add(m);
+  // Qahramon va odamlar asosiy ariqqa kira olmasligi uchun
+  OBSTACLES.push({ minX: RIVER.x0 - 0.5, maxX: RIVER.x1 + 0.5, minZ: RIVER.z - 0.5, maxZ: RIVER.z + 0.5 });
+}
+
+// Suv asosiy ariqdan qazilgan kanallar bo'ylab oqadi
+function recomputeWater() {
+  waterSet.clear();
+  const q = [];
+  for (let x = RIVER.x0; x <= RIVER.x1; x++) {
+    for (const dz of [-1, 1]) {
+      const k = cellKey(x, RIVER.z + dz);
+      if (dugCells.has(k) && !waterSet.has(k)) {
+        waterSet.add(k);
+        q.push([x, RIVER.z + dz]);
+      }
+    }
+  }
+  while (q.length) {
+    const [x, z] = q.shift();
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz, k = cellKey(nx, nz);
+      if (dugCells.has(k) && !waterSet.has(k)) {
+        waterSet.add(k);
+        q.push([nx, nz]);
+      }
+    }
+  }
+  for (const [k, mesh] of dugCells) {
+    mesh.material.color.set(waterSet.has(k) ? 0x3aa0ff : 0x7a5230);
+  }
+}
+
+function canDigAt(cx, cz) {
+  if (dugCells.has(cellKey(cx, cz))) return false;
+  if (cz === RIVER.z && cx >= RIVER.x0 && cx <= RIVER.x1) return false;
+  if (houseAt(cx, cz)) return false;
+  if (Math.abs(cx) < PH.half && Math.abs(cz) < PH.half) return false;   // qahramon uyi ichida emas
+  return countItem('ketmon') > 0;
+}
+
+function finishDig(cx, cz) {
+  const k = cellKey(cx, cz);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.set(cx, 0.03, cz);
+  scene.add(m);
+  dugCells.set(k, m);
+  recomputeWater();
+  showMsg(waterSet.has(k) ? 'Kanal qazildi, suv keldi!' : 'Yer qazildi. Suv hali yetib bormadi.');
+}
+
+function startDig() {
+  const cx = Math.round(player.position.x), cz = Math.round(player.position.z);
+  if (!canDigAt(cx, cz)) {
+    showMsg(countItem('ketmon') > 0 ? 'Bu yerda qazib bo\'lmaydi.' : 'Qazish uchun ketmon kerak.');
+    return;
+  }
+  state.dig = { cx, cz, t: 0 };
+  showMsg('Qazilmoqda... (3 soniya)');
+}
+
+// Qazish jarayoni: 3 soniya, qahramon siljisa to'xtaydi
+function updateDig(dt) {
+  if (!state.dig) return;
+  const d = state.dig;
+  if (Math.round(player.position.x) !== d.cx || Math.round(player.position.z) !== d.cz) {
+    state.dig = null;
+    showMsg('Qazish to\'xtadi.');
+    return;
+  }
+  d.t += dt;
+  if (d.t >= 3) {
+    state.dig = null;
+    finishDig(d.cx, d.cz);
+  }
+}
+
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
   const g = new THREE.Group();
@@ -968,6 +1062,8 @@ function doAction(kind) {
     placeBed();
   } else if (kind === 'npc') {
     if (nearNpc) openNpcMenu(nearNpc);
+  } else if (kind === 'dig') {
+    startDig();
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -1006,10 +1102,19 @@ function spawnNPCs() {
   }
 }
 
+// Odam uchun bo'sh nishon tanlaydi: devor yoki yopiq eshik ichida bo'lmasin
 function pickTarget(npc) {
-  const ang = Math.random() * Math.PI * 2;
-  const r = 3 + Math.random() * 8;
-  npc.target.set(npc.home.x + Math.cos(ang) * r, npc.home.y + Math.sin(ang) * r);
+  for (let i = 0; i < 15; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = 3 + Math.random() * 8;
+    const tx = npc.home.x + Math.cos(ang) * r;
+    const tz = npc.home.y + Math.sin(ang) * r;
+    if (!blocked(tx, tz, 0)) {
+      npc.target.set(tx, tz);
+      return;
+    }
+  }
+  npc.target.set(npc.home.x, npc.home.y);
 }
 
 function updateNPC(npc, dt) {
@@ -1057,6 +1162,14 @@ function updateNPC(npc, dt) {
     pickTarget(npc);
     tickAnim(npc.actor, dt, 'idle');
     return;
+  }
+
+  // Tiqilib qolmasligi uchun: 2 soniyada deyarli siljimasa, yangi nishon
+  if (!npc.anchor) npc.anchor = { x: p.x, z: p.z, t: 0 };
+  npc.anchor.t += dt;
+  if (npc.anchor.t >= 2) {
+    if (Math.hypot(p.x - npc.anchor.x, p.z - npc.anchor.z) < 0.3) pickTarget(npc);
+    npc.anchor = { x: p.x, z: p.z, t: 0 };
   }
 
   const oldX = p.x, oldZ = p.z;
@@ -1175,10 +1288,11 @@ function update(dt) {
   if (npcCand && (!kind || npcD < bestD)) { kind = 'npc'; bestD = npcD; }
 
   if (state.held === 'kravat' && houseAt(player.position.x, player.position.z)) kind = 'place';
+  if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -1199,6 +1313,8 @@ function update(dt) {
       b.side.color.set(c);
     });
   }
+
+  updateDig(dt);
 
   // Holat paneli va xabar vaqti
   hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
@@ -1268,8 +1384,9 @@ async function init() {
   // Qahramon kadrlari yuklangach, qayta qo'llaymiz
   applyFrame(playerActor);
 
-  const farmLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('dehqon_' + n + '.png')));
-  FRAME_NAMES.forEach((n, i) => {
+  const FARM_ALL = FRAME_NAMES.concat(DIG_NAMES);
+  const farmLoaded = await Promise.all(FARM_ALL.map(n => loadTex('dehqon_' + n + '.png')));
+  FARM_ALL.forEach((n, i) => {
     farmTex[n] = farmLoaded[i];
     if (farmLoaded[i]) {
       const f = farmLoaded[i].clone();
@@ -1290,6 +1407,7 @@ async function init() {
   makeHouse(-24, -4);
   buildPlayerHouse();
   buildWorkshop();
+  buildRiver();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
   receptionist = makeActor(-2, -1.5);   // qabulchi (pastki qavat, g'arb xona)
