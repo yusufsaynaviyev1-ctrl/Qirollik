@@ -32,7 +32,7 @@ function loadTex(url) {
   });
 }
 let brickTex = null, doorTex = null, windowTex = null;
-let bedTopTex = null, bedSideTex = null;
+let bedModel = null;   // bed.glb (Kenney, CC0)
 const frameTex = {};
 const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
@@ -157,22 +157,50 @@ function makeWindow(group, axis, fixed, center, width) {
   });
 }
 
-// Kravat: tepadan rasm polga yotqiziladi, yon rasm vertikal panel bo'ladi
+// Kravat: bed.glb modeli. Yuklanmasa, oddiy jigarrang quti chiziladi.
 function makeBed(group, x, z) {
-  const bed = new THREE.Group();
-  const topMat = new THREE.MeshLambertMaterial({ map: bedTopTex || null, color: 0xffffff, transparent: true, alphaTest: 0.3 });
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.0), topMat);
-  top.rotation.x = -Math.PI / 2;
-  top.position.y = 0.45;
-  bed.add(top);
-  const sideMat = new THREE.MeshLambertMaterial({ map: bedSideTex || null, color: 0xffffff, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
-  const side = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.94), sideMat);
-  side.rotation.y = Math.PI / 2;
-  side.position.set(-0.5, 0.47, 0);
-  bed.add(side);
-  bed.position.set(x, 0, z);
-  group.add(bed);
-  return { top: topMat, side: sideMat };
+  const wrap = new THREE.Group();
+  if (bedModel) {
+    const obj = bedModel.clone();
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3());
+    const s = 2.0 / Math.max(size.x, size.z, 0.001);   // uzunligi taxminan 2 metr
+    const c = box.getCenter(new THREE.Vector3());
+    obj.scale.setScalar(s);
+    obj.position.set(-c.x * s, -box.min.y * s, -c.z * s);
+    wrap.add(obj);
+  } else {
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.5, 2.0),
+      new THREE.MeshLambertMaterial({ color: 0x8b5a2b })
+    );
+    box.position.y = 0.25;
+    wrap.add(box);
+  }
+  wrap.position.set(x, 0, z);
+  group.add(wrap);
+  return {};
+}
+
+// Skriptni dinamik yuklash (GLTFLoader uchun)
+function loadScript(url) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+async function loadBedModel() {
+  try {
+    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/loaders/GLTFLoader.js');
+    const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().load('bed.glb', res, undefined, rej));
+    return gltf.scene;
+  } catch (e) {
+    return null;
+  }
 }
 
 // Uy: 4 devor, 1 eshik, 3 deraza, pol va tom. Uyda 4 ta kravat bor.
@@ -703,6 +731,7 @@ function update(dt) {
   // Kravatlar: band bo'lsa oddiy, bo'sh bo'lsa ko'kish
   for (const h of HOUSES) {
     h.bedObjs.forEach((b, i) => {
+      if (!b.top) return; // GLB kravatlarda alohida material yo'q
       const c = i < h.bedsUsed ? 0xffffff : 0x9ecfff;
       b.top.color.set(c);
       b.side.color.set(c);
@@ -773,8 +802,7 @@ async function init() {
   // Qahramon kadrlari yuklangach, qayta qo'llaymiz
   applyFrame(playerActor);
 
-  bedTopTex = await loadTex('bed_top.png');
-  bedSideTex = await loadTex('bed_side.png');
+  bedModel = await loadBedModel();
 
   makeHouse(10, -10);
   makeHouse(-15, 12);
