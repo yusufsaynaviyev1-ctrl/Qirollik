@@ -58,7 +58,7 @@ const HOUSES = [];      // uylar (kravatlar bilan)
 // ===== 2-bosqich sozlamalari =====
 const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
-const state = { food: 30, wood: 20, stone: 10 };   // ombor: ovqat (10 aholi uchun zaxira), sinov uchun yog'och va tosh
+const state = { food: 30, wood: 20, stone: 10, inv: { ketmon: 0, kravat: 0 }, crafts: [] };   // ombor: ovqat (10 aholi uchun zaxira), sinov uchun yog'och va tosh
 
 function brickMat(len, h) {
   let map = null;
@@ -615,6 +615,89 @@ interactBtn.addEventListener('click', () => toggle(nearest));
 // ===== Aholi tizimi =====
 let receptionist = null;
 const CHEST_POS = { x: 2.5, z: -2.5 };   // ombor (pastki qavat, sharq xona)
+
+// ===== Ustaxona va Craft =====
+const WORKSHOP = { x: 8, z: -20 };
+const RECIPES = {
+  ketmon: { name: 'Ketmon', wood: 2, stone: 1, time: 30 },
+  kravat: { name: 'Kravat', wood: 5, stone: 0, time: 60 }
+};
+let usta = null;
+
+const craftMenu = document.createElement('div');
+craftMenu.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);' +
+  'background:rgba(0,0,0,0.85);color:#fff;padding:16px;border-radius:12px;display:none;min-width:260px;font-size:16px;';
+document.body.appendChild(craftMenu);
+
+function openCraftMenu() {
+  craftMenu.innerHTML = '';
+  const title = document.createElement('div');
+  title.textContent = 'Craft';
+  title.style.cssText = 'font-weight:bold;margin-bottom:8px;';
+  craftMenu.appendChild(title);
+  for (const key of Object.keys(RECIPES)) {
+    const r = RECIPES[key];
+    const btn = document.createElement('button');
+    btn.textContent = r.name + ' (' + r.wood + ' yog\'och' + (r.stone ? ', ' + r.stone + ' tosh' : '') + ', ' + r.time + ' soniya)';
+    btn.disabled = !(state.wood >= r.wood && state.stone >= r.stone);
+    btn.style.cssText = 'display:block;width:100%;margin:6px 0;padding:10px;font-size:15px;';
+    btn.addEventListener('click', () => startCraft(key));
+    craftMenu.appendChild(btn);
+  }
+  const inv = document.createElement('div');
+  inv.textContent = 'Tayyor: ketmon ' + state.inv.ketmon + ', kravat ' + state.inv.kravat;
+  inv.style.cssText = 'margin-top:8px;font-size:14px;';
+  craftMenu.appendChild(inv);
+  const close = document.createElement('button');
+  close.textContent = 'Yopish';
+  close.style.cssText = 'display:block;width:100%;margin-top:8px;padding:10px;font-size:15px;';
+  close.addEventListener('click', () => { craftMenu.style.display = 'none'; });
+  craftMenu.appendChild(close);
+  craftMenu.style.display = 'block';
+}
+
+function startCraft(key) {
+  const r = RECIPES[key];
+  if (state.wood < r.wood || state.stone < r.stone) {
+    showMsg('Resurs yetmaydi.');
+    return;
+  }
+  state.wood -= r.wood;
+  state.stone -= r.stone;
+  state.crafts.push({ key, left: r.time });
+  showMsg(r.name + ' yasalmoqda...');
+  craftMenu.style.display = 'none';
+}
+
+// Ustaxona: kichik xona, ichida usta
+function buildWorkshop() {
+  const g = new THREE.Group();
+  const hx = WORKSHOP.x, hz = WORKSHOP.z, h = 3;
+  buildWall(g, 'x', hz - h, hx - h, hx + h, [], 4);
+  buildWall(g, 'x', hz + h, hx - h, hx + h, [{ kind: 'door', x0: hx - 0.6, x1: hx + 0.6, y0: 0, y1: 2.2 }], 4);
+  buildWall(g, 'z', hx - h, hz - h, hz + h, [], 4);
+  buildWall(g, 'z', hx + h, hz - h, hz + h, [], 4);
+  makeDoor(g, 'x', hz + h, hx, 1.2);
+
+  const floorMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2 * h, 2 * h),
+    new THREE.MeshLambertMaterial({ color: 0x9c7a55 })
+  );
+  floorMesh.rotation.x = -Math.PI / 2;
+  floorMesh.position.set(hx, 0.02, hz);
+  g.add(floorMesh);
+
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(2 * h + 0.4, 0.4, 2 * h + 0.4),
+    new THREE.MeshLambertMaterial({ color: 0x6d4c41 })
+  );
+  roof.position.set(hx, 4.2, hz);
+  g.add(roof);
+
+  scene.add(g);
+  usta = makeActor(hx, hz);
+  usta.sprite.material.color.set(0xffcc80);
+}
 let nearAction = null;
 
 // Kravat berish: bo'sh kravatli uy topsa, odamga joy beradi
@@ -672,6 +755,8 @@ function doAction(kind) {
       return;
     }
     for (const npc of weakOnes) raiseComplaint(npc);
+  } else if (kind === 'workshop') {
+    openCraftMenu();
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -827,6 +912,17 @@ function update(dt) {
 
   // Qabulchi (qotib turadi, faqat animatsiya)
   if (receptionist) tickAnim(receptionist, dt, 'idle');
+  if (usta) tickAnim(usta, dt, 'idle');
+
+  // Yasash jarayoni: vaqt tugagach, tayyor narsa omborga tushadi
+  for (const c of [...state.crafts]) {
+    c.left -= dt;
+    if (c.left <= 0) {
+      state.inv[c.key]++;
+      state.crafts.splice(state.crafts.indexOf(c), 1);
+      showMsg(RECIPES[c.key].name + ' tayyor!');
+    }
+  }
 
   // Aholi (nusxa olamiz, chunki ro'yxat o'zgarishi mumkin)
   for (const npc of [...NPCS]) updateNPC(npc, dt);
@@ -854,9 +950,13 @@ function update(dt) {
                           player.position.z - receptionist.sprite.position.z);
     if (dr < bestD) { bestD = dr; kind = 'reception'; }
   }
+  if (usta) {
+    const du = Math.hypot(player.position.x - usta.sprite.position.x, player.position.z - usta.sprite.position.z);
+    if (du < bestD) { bestD = du; kind = 'workshop'; }
+  }
   nearAction = kind;
   if (kind) {
-    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Omborga ovqat qo\'shish (+5)';
+    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -953,6 +1053,7 @@ async function init() {
   makeHouse(20, 6);
   makeHouse(-24, -4);
   buildPlayerHouse();
+  buildWorkshop();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
   receptionist = makeActor(-2, -1.5);   // qabulchi (pastki qavat, g'arb xona)
