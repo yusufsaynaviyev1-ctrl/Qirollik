@@ -1229,7 +1229,7 @@ function farmerUpdate(npc, dt) {
 }
 
 // ===== Qorovul va dushman =====
-const ENEMY_INTERVAL = 90;     // TEST: dushman har 90 sekundda (1,5 daqiqa) keladi (asl qiymat 1800 = 6 kun)
+const ENEMY_INTERVAL = 150;    // dushman har 150 sekundda (2,5 daqiqa) keladi
 const GUARD_RANGE = 30;        // qorovul shu masofadagi dushmanni ko'radi
 const enemies = [];
 let gameTime = 0;
@@ -1260,7 +1260,7 @@ function removeEnemy(e) {
 function updateEnemies(dt) {
   gameTime += dt;
   if (gameTime >= nextEnemyAt) {
-    for (let i = 0; i < 2; i++) spawnEnemy();   // har to'lqinda 2 ta raqib askar (yovuz)
+    spawnEnemy();   // har to'lqinda 1 ta yovuz
     nextEnemyAt += ENEMY_INTERVAL;
     showMsg('Dushman yaqinlashmoqda!');
   }
