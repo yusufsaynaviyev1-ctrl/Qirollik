@@ -380,7 +380,9 @@ function applyFrame(a) {
   a.sprite.material.needsUpdate = true;
   if (tex && tex.image && tex.image.height) {
     // Kadr o'lchami o'zgaruvchan: balandlik o'zgarmaydi, kenglik kadrga moslanadi
-    a.sprite.scale.set(1.8 * tex.image.width / tex.image.height, 1.8, 1);
+    // O'tinchi chopish kadrida bolta boshdan baland: qahramon kichrayib qolmasin
+    const hh = a.otinchi && name.startsWith('dig') && set[name] ? 1.8 * 1.15 : 1.8;
+    a.sprite.scale.set(hh * tex.image.width / tex.image.height, hh, 1);
   }
 }
 
@@ -2338,8 +2340,8 @@ async function init() {
     }
   });
 
-  const otinLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('otinchi_' + n + '.png')));
-  FRAME_NAMES.forEach((n, i) => {
+  const otinLoaded = await Promise.all(FARM_ALL.map(n => loadTex('otinchi_' + n + '.png')));
+  FARM_ALL.forEach((n, i) => {
     otinTex[n] = otinLoaded[i];
     if (otinLoaded[i]) {
       const f = otinLoaded[i].clone();
