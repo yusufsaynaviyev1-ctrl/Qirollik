@@ -195,7 +195,7 @@ function makeHouse(hx, hz) {
 
 // Odam (sprite): har doim kameraga qaraydi, kadrlari harakatga qarab almashadi
 function makeActor(x, z) {
-  const mat = new THREE.SpriteMaterial({ map: null, transparent: true, alphaTest: 0.3 });
+  const mat = new THREE.SpriteMaterial({ map: null, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
   const sprite = new THREE.Sprite(mat);
   sprite.center.set(0.5, 0);          // oyoq yerga tegib turadi
   sprite.scale.set(1.18, 1.8, 1);
@@ -228,6 +228,18 @@ function tickAnim(a, dt, state) {
     a.frame = (a.frame + 1) % ANIM[state].length;
     applyFrame(a);
   }
+}
+
+// Rasm qaysi tomonga qaraganini ko'rsatadi: true = o'ngga qaragan.
+// Agar o'ngga yurganda teskari ko'rinsa, buni false ga o'zgartiring.
+const SOURCE_FACES_RIGHT = true;
+const SPRITE_W = 1.18;
+
+// Harakat ekrandagi o'ng/chap yo'nalishiga qarab rasmni ko'zgu qiladi
+function applyFacing(actor, screenX) {
+  if (Math.abs(screenX) < 0.01) return;
+  const mirror = (screenX < 0) === SOURCE_FACES_RIGHT;
+  actor.sprite.scale.x = mirror ? -SPRITE_W : SPRITE_W;
 }
 
 // Qahramon
@@ -399,14 +411,7 @@ function pickTarget(npc) {
 }
 
 function updateNPC(npc, dt) {
-  // Ko'z bilan rejimda odamlar joyida turadi va qahramonga qarab turadi
-  // (sprite har doim kameraga qaraydi, shuning uchun u haqiqiy odamdek ko'rinadi)
-  if (mode === 'first') {
-    npc.wait = 0;
-    tickAnim(npc.actor, dt, 'idle');
-    return;
-  }
-
+  // Odamlar har ikki rejimda ham yuradi. Sprite har doim kameraga qaraydi.
   if (npc.wait > 0) {
     npc.wait -= dt;
     tickAnim(npc.actor, dt, 'idle');
@@ -432,6 +437,7 @@ function updateNPC(npc, dt) {
 
   const moved = p.x !== oldX || p.z !== oldZ;
   if (!moved) pickTarget(npc); // devorga urilib qoldi
+  if (moved) applyFacing(npc.actor, dx * Math.cos(yaw) - dz * Math.sin(yaw));
   tickAnim(npc.actor, dt, moved ? 'walk' : 'idle');
 }
 
@@ -478,6 +484,7 @@ function update(dt) {
     if (!blocked(nx, pz)) player.position.x = nx;
     if (!blocked(player.position.x, nz)) player.position.z = nz;
 
+    applyFacing(playerActor, move.dot(right));
     playerState = strength > 0.8 ? 'run' : 'walk';
   }
   tickAnim(playerActor, dt, playerState);
