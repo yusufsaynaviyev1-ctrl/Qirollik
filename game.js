@@ -1,4 +1,4 @@
-// Qirollik o'yini: 1-bosqich. 3D xarita, qahramon (sprite), devor, eshik va deraza, odamlar.
+// Qirollik o'yini: 2-bosqich. Aholi, ovqat, kravat, shikoyat. 5 daqiqa = 1 kun.
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -50,7 +50,13 @@ const PLAYER_RADIUS = 0.4;
 const OBSTACLES = [];   // doimiy devorlar (to'qnashuv)
 const DOORS = [];       // eshiklar
 const WINDOWS = [];     // derazalar
-const NPCS = [];
+const NPCS = [];        // aholi
+const HOUSES = [];      // uylar (kravatlar bilan)
+
+// ===== 2-bosqich sozlamalari =====
+const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
+const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
+const state = { food: 12 };       // ombordagi ovqat
 
 function brickMat(len, h) {
   let map = null;
@@ -150,7 +156,7 @@ function makeWindow(group, axis, fixed, center, width) {
   });
 }
 
-// Uy: 4 devor, 1 eshik, 3 deraza, pol va tom
+// Uy: 4 devor, 1 eshik, 3 deraza, pol va tom. Uyda 4 ta kravat bor.
 function makeHouse(hx, hz) {
   const g = new THREE.Group();
   const x0 = hx - 3, x1 = hx + 3, z0 = hz - 3, z1 = hz + 3;
@@ -192,6 +198,7 @@ function makeHouse(hx, hz) {
   g.add(roof);
 
   scene.add(g);
+  HOUSES.push({ x: hx, z: hz, beds: 4, bedsUsed: 0 });
 }
 
 // Odam (sprite): har doim kameraga qaraydi, kadrlari harakatga qarab almashadi
@@ -232,8 +239,8 @@ function tickAnim(a, dt, state) {
   }
 }
 
-// Rasm qaysi tomonga qaraganini ko'rsatadi: true = o'ngga qaragan.
-// Agar o'ngga yurganda teskari ko'rinsa, buni false ga o'zgartiring.
+// Rasm qaysi tomonga qaraganini ko'rsatadi: false = chapga qaragan.
+// Agar o'ngga yurganda teskari ko'rinsa, buni true ga o'zgartiring.
 const SOURCE_FACES_RIGHT = false;
 const SPRITE_W = 1.18;
 
@@ -371,6 +378,31 @@ interactBtn.style.cssText = 'position:fixed;bottom:40px;right:20px;padding:12px 
   'background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:10px;display:none;';
 document.body.appendChild(interactBtn);
 
+// Qabulchi va ombor tugmasi: pastda, o'rtada
+const actionBtn = document.createElement('button');
+actionBtn.style.cssText = 'position:fixed;bottom:40px;left:50%;transform:translateX(-50%);padding:12px 18px;' +
+  'font-size:16px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:10px;display:none;';
+document.body.appendChild(actionBtn);
+
+// Holat paneli (ovqat va aholi soni)
+const hud = document.createElement('div');
+hud.style.cssText = 'position:fixed;top:12px;left:12px;color:#fff;background:rgba(0,0,0,0.5);' +
+  'padding:6px 10px;border-radius:8px;font-size:15px;';
+document.body.appendChild(hud);
+
+// Xabar paneli
+const toast = document.createElement('div');
+toast.style.cssText = 'position:fixed;top:90px;left:50%;transform:translateX(-50%);color:#fff;' +
+  'background:rgba(0,0,0,0.7);padding:8px 14px;border-radius:8px;font-size:15px;display:none;' +
+  'max-width:80%;text-align:center;';
+document.body.appendChild(toast);
+let toastTimer = 0;
+function showMsg(text) {
+  toast.textContent = text;
+  toast.style.display = 'block';
+  toastTimer = 3;
+}
+
 let nearest = null;
 function findNearest() {
   let best = null, bestD = 2.5;
@@ -387,13 +419,81 @@ function toggle(it) {
 }
 interactBtn.addEventListener('click', () => toggle(nearest));
 
+// ===== Aholi tizimi =====
+let receptionist = null;
+const CHEST_POS = { x: 14, z: -16 };
+let nearAction = null;
+
+// Kravat berish: bo'sh kravatli uy topsa, odamga joy beradi
+function assignBed(npc) {
+  const h = HOUSES.find(h => h.bedsUsed < h.beds);
+  if (!h) return false;
+  h.bedsUsed++;
+  npc.houseRef = h;
+  npc.hasBed = true;
+  npc.home.set(h.x, h.z + 4);
+  return true;
+}
+
+// Odam ovqat va kravat talab qiladi. Hal bo'lsa, shikoyat yopiladi.
+function resolveOne(npc) {
+  if (npc.dead) return;
+  if (npc.hungry && state.food > 0) {
+    state.food--;
+    npc.hungry = false;
+    showMsg('Aholi ovqat oldi.');
+  }
+  if (!npc.hasBed && assignBed(npc)) {
+    showMsg('Aholiga kravat topildi.');
+  }
+  if (npc.hungry) showMsg('Ombor bo\'sh: aholi ovqat kutmoqda.');
+  else if (!npc.hasBed) showMsg('Bo\'sh kravat yo\'q: aholi kutmoqda.');
+}
+
+function raiseComplaint(npc) {
+  if (npc.dead) return;
+  resolveOne(npc);
+}
+
+function resolveComplaints() {
+  for (const npc of [...NPCS]) {
+    if (npc.weak) resolveOne(npc);
+  }
+}
+
+// Aholi o'lganda
+function kill(npc) {
+  npc.dead = true;
+  scene.remove(npc.actor.sprite);
+  const i = NPCS.indexOf(npc);
+  if (i >= 0) NPCS.splice(i, 1);
+  if (npc.houseRef) npc.houseRef.bedsUsed = Math.max(0, npc.houseRef.bedsUsed - 1);
+  showMsg('Aholidan biri o\'ldi.');
+}
+
+function doAction(kind) {
+  if (kind === 'reception') {
+    const weakOnes = NPCS.filter(n => n.weak);
+    if (weakOnes.length === 0) {
+      showMsg('Hozir shikoyat yo\'q.');
+      return;
+    }
+    for (const npc of weakOnes) raiseComplaint(npc);
+  } else if (kind === 'chest') {
+    state.food += 5;
+    showMsg('Omborga 5 ta ovqat qo\'shildi.');
+    resolveComplaints();
+  }
+}
+actionBtn.addEventListener('click', () => doAction(nearAction));
+
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 });
 
-// Test uchun 3 ta odam: uy atrofida aylanib yuradi
+// Test uchun 3 ta odam (aholi). Har biri uy atrofida aylanadi.
 function spawnNPCs() {
   const spots = [[4, -4], [-10, 4], [14, 6]];
   for (const [x, z] of spots) {
@@ -402,8 +502,17 @@ function spawnNPCs() {
       actor, mesh: actor.sprite,
       home: new THREE.Vector2(x, z),
       target: new THREE.Vector2(x, z),
-      wait: 0
+      wait: 0,
+      hasBed: false,
+      houseRef: null,
+      hungry: false,
+      weak: false,
+      weakTime: 0,
+      cool: 0,
+      dead: false,
+      nextMeal: Math.random() * DAY
     };
+    assignBed(npc);
     pickTarget(npc);
     NPCS.push(npc);
   }
@@ -416,7 +525,36 @@ function pickTarget(npc) {
 }
 
 function updateNPC(npc, dt) {
-  // Odamlar har ikki rejimda ham yuradi. Sprite har doim kameraga qaraydi.
+  if (npc.dead) return;
+
+  // Ovqat vaqti: har kunda bir marta
+  npc.nextMeal -= dt;
+  if (npc.nextMeal <= 0) {
+    npc.nextMeal += DAY;
+    if (state.food > 0) state.food--;
+    else npc.hungry = true;
+  }
+
+  // Holsizlik: ovqat yo'q yoki kravat yo'q
+  npc.weak = npc.hungry || !npc.hasBed;
+  npc.cool = Math.max(0, npc.cool - dt);
+  if (npc.weak) npc.weakTime += dt;
+  else npc.weakTime = 0;
+  if (npc.weakTime >= COMPLAINT_LIMIT) {
+    kill(npc);
+    return;
+  }
+  npc.actor.sprite.material.color.set(npc.weak ? 0xff9e9e : 0xffffff);
+
+  // Holsiz odam qahramonga yaqin bo'lsa, o'zi shikoyat qiladi
+  const pd = Math.hypot(npc.mesh.position.x - player.position.x, npc.mesh.position.z - player.position.z);
+  if (npc.weak && npc.cool <= 0 && pd < 3) {
+    npc.cool = 15;
+    raiseComplaint(npc);
+  }
+
+  // Harakat
+  const speed = npc.weak ? 0.8 : 1.5;
   if (npc.wait > 0) {
     npc.wait -= dt;
     tickAnim(npc.actor, dt, 'idle');
@@ -434,7 +572,7 @@ function updateNPC(npc, dt) {
   }
 
   const oldX = p.x, oldZ = p.z;
-  const step = Math.min(1.5 * dt, dist);
+  const step = Math.min(speed * dt, dist);
   const sx = p.x + dx / dist * step;
   const sz = p.z + dz / dist * step;
   if (!blocked(sx, p.z)) p.x = sx;
@@ -460,6 +598,7 @@ function animateHinges(list, dt) {
 
 const SPEED = 6;
 let eHeld = false;
+let fHeld = false;
 
 function update(dt) {
   // Kamera yo'nalishi (oldinga va o'ngga), faqat gorizontal
@@ -494,8 +633,11 @@ function update(dt) {
   }
   tickAnim(playerActor, dt, playerState);
 
-  // Odamlar
-  for (const npc of NPCS) updateNPC(npc, dt);
+  // Qabulchi (qotib turadi, faqat animatsiya)
+  if (receptionist) tickAnim(receptionist, dt, 'idle');
+
+  // Aholi (nusxa olamiz, chunki ro'yxat o'zgarishi mumkin)
+  for (const npc of [...NPCS]) updateNPC(npc, dt);
 
   // Eshik va deraza animatsiyasi
   animateHinges(DOORS, dt);
@@ -512,9 +654,36 @@ function update(dt) {
   } else {
     interactBtn.style.display = 'none';
   }
-  // Klaviaturada E tugmasi (kompyuter uchun)
+
+  // Qabulchi yoki ombor yaqinida: pastki o'rta tugma
+  let kind = null, bestD = 3;
+  if (receptionist) {
+    const dr = Math.hypot(player.position.x - receptionist.sprite.position.x,
+                          player.position.z - receptionist.sprite.position.z);
+    if (dr < bestD) { bestD = dr; kind = 'reception'; }
+  }
+  const dc = Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z);
+  if (dc < bestD) { bestD = dc; kind = 'chest'; }
+  nearAction = kind;
+  if (kind) {
+    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Omborga ovqat qo\'shish (+5)';
+    actionBtn.style.display = 'block';
+  } else {
+    actionBtn.style.display = 'none';
+  }
+
+  // Klaviatura: E eshik/deraza uchun, F qabulchi/ombor uchun (kompyuter)
   if (keys['e'] && !eHeld) toggle(nearest);
   eHeld = !!keys['e'];
+  if (keys['f'] && !fHeld) doAction(nearAction);
+  fHeld = !!keys['f'];
+
+  // Holat paneli va xabar vaqti
+  hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length;
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) toast.style.display = 'none';
+  }
 
   if (mode === 'third') {
     player.visible = true;
@@ -570,11 +739,24 @@ async function init() {
     }
   });
 
-  // Qahramon va odamlar kadrlari yuklangach, ularni qayta qo'llaymiz
+  // Qahramon kadrlari yuklangach, qayta qo'llaymiz
   applyFrame(playerActor);
+
   makeHouse(10, -10);
   makeHouse(-15, 12);
+
+  // Qabulchi (sariq tusli) va ombor sandig'i
+  receptionist = makeActor(4, -9);
+  receptionist.sprite.material.color.set(0xffe082);
+  const chestMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 0.8, 0.8),
+    new THREE.MeshLambertMaterial({ color: 0x8d6e63 })
+  );
+  chestMesh.position.set(CHEST_POS.x, 0.4, CHEST_POS.z);
+  scene.add(chestMesh);
+
   spawnNPCs();
+  showMsg('Ovqat: 12 ta. Aholiga kravat va ovqat kerak.');
   requestAnimationFrame(animate);
 }
 init();
