@@ -907,6 +907,9 @@ function openNpcMenu(npc) {
   npcMenu.appendChild(makeMenuBtn('Ketmon berish', !npc.job && countItem('ketmon') > 0, () => giveHoe(npc)));
   npcMenu.appendChild(makeMenuBtn('Qorovul qilish', !npc.job, () => giveGuard(npc)));
   npcMenu.appendChild(makeMenuBtn('Qurol berish (qilich)', !npc.job && countItem('qilich') > 0, () => giveWeapon(npc)));
+  if (npc.job === 'askar') {
+    npcMenu.appendChild(makeMenuBtn(npc.follow ? 'Ergashishni to\'xtatish (shu yerda turadi)' : 'Menga ergash', true, () => toggleFollow(npc)));
+  }
   npcMenu.appendChild(makeMenuBtn('Kasbini bekor qilish', !!npc.job, () => cancelJob(npc)));
   npcMenu.appendChild(makeMenuBtn('Yopish', true, () => { npcMenu.style.display = 'none'; }));
   npcMenu.style.display = 'block';
@@ -1275,6 +1278,22 @@ function respawnPlayer() {
   showMsg('Siz uyingizda qayta paydo bo\'ldingiz.');
 }
 
+// Askarni yetaklash: qahramon yoniga ergashadi yoki joyida qoladi
+function toggleFollow(npc) {
+  npcMenu.style.display = 'none';
+  if (npc.follow) {
+    npc.follow = false;
+    npc.home.set(npc.mesh.position.x, npc.mesh.position.z);   // shu joyda posbon
+    showMsg('Askar shu yerda turadi.');
+  } else {
+    npc.follow = true;
+    const ang = Math.random() * Math.PI * 2;
+    const r = 1 + Math.random() * 1.5;
+    npc.followOff = { x: Math.cos(ang) * r, z: Math.sin(ang) * r };   // qahramon atrofida joy
+    showMsg('Askar sizga ergashadi.');
+  }
+}
+
 function giveWeapon(npc) {
   if (!removeItem('qilich', 1)) {
     showMsg('Qilich yo\'q.');
@@ -1298,8 +1317,8 @@ function strikeEnemy() {
     if (d < bd) { bd = d; et = e; }
   }
   if (!et) return;
-  state.strikeCd = 0.8;
-  et.hp -= 10;
+  state.strikeCd = 1.2;
+  et.hp -= 5;
   setKnock(et, player.position.x, player.position.z, et.x, et.z);
   if (et.hp <= 0) {
     showMsg('Yovuz yengildi!');
@@ -1345,6 +1364,12 @@ function updateCombat(dt) {
 
   state.strikeCd = Math.max(0, state.strikeCd - dt);
 
+  // Jon sekin tiklanadi: 1 jon taxminan 10 soniyada
+  if (!state.dead && state.hp < PLAYER_HP) state.hp = Math.min(PLAYER_HP, state.hp + dt * 0.1);
+  for (const n of NPCS) {
+    if (!n.dead && n.hp < 20) n.hp = Math.min(20, n.hp + dt * 0.1);
+  }
+
   // Qahramon o'limi va qayta paydo bo'lishi
   if (state.dead) {
     state.deadTimer -= dt;
@@ -1382,13 +1407,13 @@ function updateCombat(dt) {
     } else {
       tickAnim(e.actor, dt, 'fight');
       if (target && e.cd <= 0) {
-        e.cd = 1;
+        e.cd = 2;
         if (target.kind === 'player') {
-          state.hp -= 5;
+          state.hp -= 4;
           setKnock(state, e.x, e.z, player.position.x, player.position.z);
         } else {
           setKnock(target.n, e.x, e.z, target.n.mesh.position.x, target.n.mesh.position.z);
-          damageNpc(target.n, 5);
+          damageNpc(target.n, 4);
         }
       }
     }
@@ -1405,16 +1430,19 @@ function updateCombat(dt) {
       if (d < bd) { bd = d; et = e; }
     }
     if (!et) {
-      const hd = Math.hypot(n.home.x - n.mesh.position.x, n.home.y - n.mesh.position.z);
+      // Yetaklash rejimida qahramon yoniga boradi, aks holda o'z postiga
+      const tx = n.follow ? player.position.x + n.followOff.x : n.home.x;
+      const tz = n.follow ? player.position.z + n.followOff.z : n.home.y;
+      const hd = Math.hypot(tx - n.mesh.position.x, tz - n.mesh.position.z);
       if (hd < 0.5) tickAnim(n.actor, dt, 'idle');
-      else followPath(n, n.home.x, n.home.y, dt);
+      else followPath(n, tx, tz, dt);
     } else if (bd > 1.2 || !hasLine(n.mesh.position.x, n.mesh.position.z, et.x, et.z)) {
       followPath(n, et.x, et.z, dt);
     } else {
       tickAnim(n.actor, dt, 'fight');
       if (n.cd <= 0) {
-        n.cd = 1;
-        et.hp -= 5;
+        n.cd = 2;
+        et.hp -= 3;
         setKnock(et, n.mesh.position.x, n.mesh.position.z, et.x, et.z);
         if (et.hp <= 0) {
           showMsg('Askar yovuzni yengdi!');
