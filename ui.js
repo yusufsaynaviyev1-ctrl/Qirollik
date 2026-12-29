@@ -25,7 +25,7 @@
     border:2px solid #16a31c !important;
     box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 2px 4px rgba(0,0,0,.45);
   }
-  .gbtn, #settingsBtn { min-height:46px; padding:8px 14px !important; font-size:15px !important;
+  .gbtn, #settingsBtn { min-height:42px; padding:6px 14px !important; font-size:15px !important;
     border-radius:13px !important; white-space:nowrap; -webkit-user-select:none; user-select:none; }
   .gbtn:active, #settingsBtn:active { filter:brightness(1.4); }
   .gbtn::before, #settingsBtn::before, .stat::before, .hptext::before {
@@ -53,8 +53,12 @@
   .slot[data-item="stone"]::before { background-image:${I.stone}; }
   #joyBase { background:rgba(20,230,40,.4) !important; border:3px solid rgba(255,255,255,.75) !important; }
   #joyKnob { background:rgba(230,255,230,.85) !important; }
+  .menu { z-index:20; box-sizing:border-box; width:max-content; max-width:92vw; max-height:calc(100% - 12px) !important; }
+  .menu > button:last-child { position:sticky; bottom:0; background:#c62828; color:#fff; border:0; border-radius:8px; font-weight:700; }
   `;
   document.head.appendChild(css);
+
+  [craftMenu, npcMenu, settingsPanel, invPanel].forEach(m => m.classList.add('menu'));
 
   const set = document.getElementById('settingsBtn');
   [[modeBtn, 'mode'], [invBtn, 'inv'], [interactBtn, 'interact'], [actionBtn, 'action']]
@@ -67,9 +71,9 @@
   // Joylashuv: menyular tepada o'ngda, harakat tugmalari bosh barmoq ostida.
   // Sozlamada o'zingiz surgan tugmalarga tegilmaydi.
   const place = (el, key, pos) => { if (!layout[key]) Object.assign(el.style, pos); };
-  place(set, 'settings', { top: '10px', right: '12px' });
-  place(modeBtn, 'mode', { top: '64px', right: '12px' });
-  place(invBtn, 'inv', { top: '118px', right: '12px' });
-  place(actionBtn, 'action', { bottom: '18px', right: '14px', left: 'auto', transform: 'none', minHeight: '58px' });
-  place(interactBtn, 'interact', { bottom: '86px', right: '14px' });
+  place(set, 'settings', { top: '8px', right: '12px' });
+  place(modeBtn, 'mode', { top: '54px', right: '12px' });
+  place(invBtn, 'inv', { top: '100px', right: '12px' });
+  place(actionBtn, 'action', { bottom: '10px', right: '14px', left: 'auto', transform: 'none', minHeight: '52px' });
+  place(interactBtn, 'interact', { bottom: '68px', right: '14px' });
 })();
