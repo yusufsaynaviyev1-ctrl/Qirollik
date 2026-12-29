@@ -427,7 +427,7 @@ function stairY(x) {
 
 // Qahramon bir nuqtadan ikkinchisiga o'tishi mumkinmi
 function canMove(fx, fz, tx, tz) {
-  if (blocked(tx, tz, playerFloor)) return false;
+  if (blocked(tx, tz, playerFloor, true)) return false;
   // Yuqori qavatdan zinaga faqat yuqori uchi (sharq) tomondan kirish mumkin
   if (playerFloor === 1 && inStairs(tx, tz) && !inStairs(fx, fz) && fx < STAIRS.x1) return false;
   return true;
@@ -532,13 +532,20 @@ function inBox(x, z, o, r) {
 }
 
 // Qahramon yoki odam shu nuqtada to'qnashadimi
-function blocked(x, z, floor = 0) {
+function blocked(x, z, floor = 0, forPlayer = false) {
   for (const o of OBSTACLES) {
     if (o.floor !== undefined && o.floor !== floor) continue;
     if (inBox(x, z, o, PLAYER_RADIUS)) return true;
   }
   for (const d of DOORS) {
-    if (Math.abs(d.angle) < 0.3 && inBox(x, z, d.box, PLAYER_RADIUS)) return true;
+    if (!inBox(x, z, d.box, PLAYER_RADIUS)) continue;
+    if (forPlayer) {
+      if (Math.abs(d.angle) < 0.3) return true;   // qahramon yopiq eshikdan o'tolmaydi
+    } else if (!d.open) {
+      // Aholi va askarlar eshikka yetganda eshik o'zi ochiladi
+      d.open = true;
+      d.target = -Math.PI / 2;
+    }
   }
   return false;
 }
@@ -654,6 +661,18 @@ const hud = document.createElement('div');
 hud.style.cssText = 'position:fixed;top:12px;left:12px;color:#fff;background:rgba(0,0,0,0.5);' +
   'padding:6px 10px;border-radius:8px;font-size:15px;';
 document.body.appendChild(hud);
+
+// Jon ko'rsatkichi: alohida qizil chiziq
+const hpBar = document.createElement('div');
+hpBar.style.cssText = 'position:fixed;top:52px;left:12px;width:200px;height:18px;background:rgba(0,0,0,0.5);' +
+  'border-radius:9px;overflow:hidden;';
+const hpFill = document.createElement('div');
+hpFill.style.cssText = 'height:100%;width:100%;background:#e53935;transition:width 0.2s;';
+hpBar.appendChild(hpFill);
+const hpText = document.createElement('div');
+hpText.style.cssText = 'position:absolute;top:0;left:0;right:0;text-align:center;color:#fff;font-size:12px;line-height:18px;';
+hpBar.appendChild(hpText);
+document.body.appendChild(hpBar);
 
 // Xabar paneli
 const toast = document.createElement('div');
@@ -1273,13 +1292,49 @@ function strikeEnemy() {
   if (!et) return;
   state.strikeCd = 0.8;
   et.hp -= 10;
+  setKnock(et, player.position.x, player.position.z, et.x, et.z);
   if (et.hp <= 0) {
     showMsg('Yovuz yengildi!');
     removeEnemy(et);
   }
 }
 
+// Zarbadan keyin orqaga uchish (0.3 soniyada, 1 kvadrat masofaga)
+function setKnock(o, fx, fz, tx, tz) {
+  const dx = tx - fx, dz = tz - fz;
+  const d = Math.hypot(dx, dz) || 1;
+  o.kx = dx / d / 0.3;
+  o.kz = dz / d / 0.3;
+  o.kt = 0.3;
+}
+
 function updateCombat(dt) {
+  // Orqaga uchish
+  for (const e of enemies) {
+    if (e.kt > 0) {
+      e.kt -= dt;
+      const nx = e.x + e.kx * dt, nz = e.z + e.kz * dt;
+      if (!blocked(nx, e.z)) e.x = nx;
+      if (!blocked(e.x, nz)) e.z = nz;
+    }
+  }
+  for (const n of NPCS) {
+    if (n.kt > 0) {
+      n.kt -= dt;
+      const p = n.mesh.position;
+      const nx = p.x + n.kx * dt, nz = p.z + n.kz * dt;
+      if (!blocked(nx, p.z)) p.x = nx;
+      if (!blocked(p.x, nz)) p.z = nz;
+    }
+  }
+  if (state.kt > 0) {
+    state.kt -= dt;
+    const p = player.position;
+    const nx = p.x + state.kx * dt, nz = p.z + state.kz * dt;
+    if (!blocked(nx, p.z, playerFloor, true)) p.x = nx;
+    if (!blocked(p.x, nz, playerFloor, true)) p.z = nz;
+  }
+
   state.strikeCd = Math.max(0, state.strikeCd - dt);
 
   // Qahramon o'limi va qayta paydo bo'lishi
@@ -1320,8 +1375,13 @@ function updateCombat(dt) {
       tickAnim(e.actor, dt, 'idle');
       if (target && e.cd <= 0) {
         e.cd = 1;
-        if (target.kind === 'player') state.hp -= 5;
-        else damageNpc(target.n, 5);
+        if (target.kind === 'player') {
+          state.hp -= 5;
+          setKnock(state, e.x, e.z, player.position.x, player.position.z);
+        } else {
+          setKnock(target.n, e.x, e.z, target.n.mesh.position.x, target.n.mesh.position.z);
+          damageNpc(target.n, 5);
+        }
       }
     }
     e.actor.sprite.position.set(e.x, 0, e.z);
@@ -1345,6 +1405,7 @@ function updateCombat(dt) {
       if (n.cd <= 0) {
         n.cd = 1;
         et.hp -= 5;
+        setKnock(et, n.mesh.position.x, n.mesh.position.z, et.x, et.z);
         if (et.hp <= 0) {
           showMsg('Askar yovuzni yengdi!');
           removeEnemy(et);
@@ -1722,9 +1783,13 @@ function update(dt) {
   updateEnemies(dt);
   updateCombat(dt);
 
+  // Jon chizig'i
+  hpFill.style.width = Math.max(0, Math.min(100, state.hp / PLAYER_HP * 100)) + '%';
+  hpText.textContent = 'Jon: ' + Math.max(0, Math.ceil(state.hp)) + ' / ' + PLAYER_HP;
+
   // Holat paneli va xabar vaqti
   hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
-    '   Jon: ' + Math.max(0, Math.ceil(state.hp)) + '   Aholi: ' + NPCS.length +
+    '   Aholi: ' + NPCS.length +
     '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
   if (toastTimer > 0) {
     toastTimer -= dt;
