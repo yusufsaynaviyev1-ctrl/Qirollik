@@ -1083,10 +1083,19 @@ function moveToward(npc, tx, tz, dt) {
   const dist = Math.hypot(dx, dz);
   if (dist < 0.3) return true;
   const step = Math.min(1.5 * dt, dist);
+  const ox = p.x, oz = p.z;
   const sx = p.x + dx / dist * step;
   const sz = p.z + dz / dist * step;
   if (!blocked(sx, p.z)) p.x = sx;
   if (!blocked(p.x, sz)) p.z = sz;
+  // Devorga urilib turib qolsa, yon tomonga aylanib o'tadi
+  if (p.x === ox && p.z === oz) {
+    const sideX = -dz / dist * step, sideZ = dx / dist * step;
+    for (const s of [1, -1]) {
+      const nx = p.x + sideX * s, nz = p.z + sideZ * s;
+      if (!blocked(nx, nz)) { p.x = nx; p.z = nz; break; }
+    }
+  }
   applyFacing(npc.actor, dx);
   tickAnim(npc.actor, dt, 'walk');
   return false;
@@ -1170,7 +1179,7 @@ function farmerUpdate(npc, dt) {
 }
 
 // ===== Qorovul va dushman =====
-const ENEMY_INTERVAL = 1800;   // dushman har 1800 sekundda (6 kun) keladi
+const ENEMY_INTERVAL = 90;     // TEST: dushman har 90 sekundda (1,5 daqiqa) keladi (asl qiymat 1800 = 6 kun)
 const GUARD_RANGE = 30;        // qorovul shu masofadagi dushmanni ko'radi
 const enemies = [];
 let gameTime = 0;
