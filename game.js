@@ -3,7 +3,7 @@
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-document.body.appendChild(renderer.domElement);
+document.body.prepend(renderer.domElement);   // tugmalar ustida tursin
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fd3ff);
