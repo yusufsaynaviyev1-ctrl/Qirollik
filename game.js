@@ -198,7 +198,7 @@ function makeActor(x, z) {
   const mat = new THREE.SpriteMaterial({ map: null, transparent: true, alphaTest: 0.3 });
   const sprite = new THREE.Sprite(mat);
   sprite.center.set(0.5, 0);          // oyoq yerga tegib turadi
-  sprite.scale.set(1.4, 1.8, 1);
+  sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
   const actor = { sprite, state: 'idle', t: 0, frame: 0 };
