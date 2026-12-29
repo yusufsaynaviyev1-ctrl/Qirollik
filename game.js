@@ -445,7 +445,13 @@ function stairY(x) {
 
 // Qurilgan zina va tom
 const ROOF_Y = 3;
-let onBuilt = false;
+let onBuilt = false, fallSpeed = 0;
+function fallPlayer(dt) {
+  if (!fallSpeed) return;
+  fallSpeed += 6 * dt;   // kattalashtirsangiz tezroq tushadi
+  player.position.y = Math.max(0, player.position.y - fallSpeed * dt);
+  if (player.position.y === 0) fallSpeed = 0;
+}
 const builtAt = (kind, x, z) => BUILT.find(b => b.kind === kind && Math.abs(x - b.x) <= 1 && Math.abs(z - b.z) <= 1);
 function builtStairY(b, x, z) {
   const d = b.axis[0] === 'x' ? x - b.x : z - b.z;
@@ -473,7 +479,8 @@ function updatePlayerHeight() {
     onBuilt = true;
     return;
   }
-  if (onBuilt) { onBuilt = false; playerFloor = 0; }
+  if (onBuilt) { onBuilt = false; playerFloor = 0; fallSpeed = 0.01; }
+  if (fallSpeed) return;   // tushayotganda balandlikni fallPlayer boshqaradi
   if (inStairs(x, z)) {
     const y = stairY(x);
     player.position.y = y;
@@ -2252,6 +2259,7 @@ function update(dt) {
     });
   }
 
+  fallPlayer(dt);
   unstickPlayer();
   updateDig(dt);
   updateFields(dt);
