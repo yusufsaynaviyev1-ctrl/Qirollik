@@ -38,6 +38,10 @@ const frameTex = {};
 const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
 const farmTex = {};   // dehqon kadrlari
 const farmFlip = {};  // dehqon ko'zgu kadrlari
+const soldTex = {};   // askar kadrlari
+const soldFlip = {};  // askar ko'zgu kadrlari
+const yovTex = {};    // dushman (yovuz) kadrlari
+const yovFlip = {};   // dushman ko'zgu kadrlari
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
 
 // Animatsiya kadrlari
@@ -64,7 +68,10 @@ const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
 const SLOT_MAX = 16;   // inventar katagi (16 ta katak)
 const STACK_MAX = 16;  // bitta katakda bir turdan eng ko'p 16 ta
-const state = { food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null };
+const state = {
+  food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null,
+  hp: 50, dead: false, deadTimer: 0, strikeCd: 0
+};
 
 function countItem(type) {
   let n = 0;
@@ -338,7 +345,7 @@ function makeActor(x, z) {
   sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
-  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false };
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false, soldier: false, yovuz: false };
   applyFrame(actor);
   return actor;
 }
@@ -346,9 +353,13 @@ function makeActor(x, z) {
 function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
-  const set = a.farmer
-    ? (a.flip ? farmFlip : farmTex)
-    : (a.flip ? flipTex : frameTex);
+  const set = a.yovuz
+    ? (a.flip ? yovFlip : yovTex)
+    : a.soldier
+    ? (a.flip ? soldFlip : soldTex)
+    : a.farmer
+      ? (a.flip ? farmFlip : farmTex)
+      : (a.flip ? flipTex : frameTex);
   a.sprite.material.map = set[name] || null;
   a.sprite.material.needsUpdate = true;
 }
@@ -672,7 +683,8 @@ const CHEST_POS = { x: 2.5, z: -2.5 };   // ombor (pastki qavat, sharq xona)
 const WORKSHOP = { x: 8, z: -20 };
 const RECIPES = {
   ketmon: { name: 'Ketmon', wood: 2, stone: 1, time: 30 },
-  kravat: { name: 'Kravat', wood: 5, stone: 0, time: 60 }
+  kravat: { name: 'Kravat', wood: 5, stone: 0, time: 60 },
+  qilich: { name: 'Qilich', wood: 3, stone: 2, time: 45 }
 };
 let usta = null;
 
@@ -746,7 +758,7 @@ invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-5
   'color:#fff;padding:14px;border-radius:12px;display:none;';
 document.body.appendChild(invPanel);
 
-const ITEM_LABEL = { wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat' };
+const ITEM_LABEL = { wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich' };
 
 function renderSlot(el, s) {
   el.innerHTML = '';
@@ -858,7 +870,8 @@ function openNpcMenu(npc) {
   title.style.cssText = 'font-weight:bold;margin-bottom:10px;';
   npcMenu.appendChild(title);
   npcMenu.appendChild(makeMenuBtn('Ketmon berish', !npc.job && countItem('ketmon') > 0, () => giveHoe(npc)));
-  npcMenu.appendChild(makeMenuBtn('Qurol berish (keyinroq)', false, () => {}));
+  npcMenu.appendChild(makeMenuBtn('Qorovul qilish', !npc.job, () => giveGuard(npc)));
+  npcMenu.appendChild(makeMenuBtn('Qurol berish (qilich)', !npc.job && countItem('qilich') > 0, () => giveWeapon(npc)));
   npcMenu.appendChild(makeMenuBtn('Kasbini bekor qilish', !!npc.job, () => cancelJob(npc)));
   npcMenu.appendChild(makeMenuBtn('Yopish', true, () => { npcMenu.style.display = 'none'; }));
   npcMenu.style.display = 'block';
@@ -879,6 +892,7 @@ function cancelJob(npc) {
   if (!npc.job) return;
   const was = npc.job;
   npc.job = null;
+  npc.plots.clear();
   setFarmer(npc.actor, false);
   npcMenu.style.display = 'none';
   if (was === 'dehqon') {
@@ -1080,14 +1094,17 @@ function farmerUpdate(npc, dt) {
     }
     // Avval pishgan bug'doy, keyin ishlanmagan yoki ekilmagan maydon
     // Tomorqa hajmi cheklangan: mavjud va rejalashtirilgan kvadratlar soni
-    let planned = fieldState.size;
-    for (const k of busy) if (!fieldState.has(k)) planned++;
+    const owner = new Map();
+    for (const o of NPCS) if (o.plots) for (const k of o.plots) owner.set(k, o);
     let best = null, bestD = 1e9, bestKind = null;
     for (const c of allFieldCells()) {
       const k = cellKey(c.x, c.z);
       if (busy.has(k)) continue;
       const st = fieldState.get(k);
-      if (!st && planned >= FIELD_MAX) continue;   // yangi maydon ochish limitga yetdi
+      const own = owner.get(k);
+      if (own && own !== npc) continue;                    // boshqa dehqonning tomorqasi
+      if (!own && st) continue;                            // begona, band kvadrat
+      if (!own && npc.plots.size >= FIELD_MAX) continue;   // shu dehqonning limiti to'lgan
       let kind = null;
       if (st && st.s === 'pishgan') kind = 'harvest';
       else if (!st || st.s === 'chopilgan') kind = st ? 'plant' : 'plow';
@@ -1100,6 +1117,7 @@ function farmerUpdate(npc, dt) {
       return;
     }
     f.tx = best.x; f.tz = best.z; f.kind = bestKind; f.phase = 'goto'; f.t = 0;
+    npc.plots.add(cellKey(best.x, best.z));
     return;
   }
 
@@ -1138,6 +1156,185 @@ function farmerUpdate(npc, dt) {
       }
     }
   }
+}
+
+// ===== Qorovul va dushman =====
+const ENEMY_INTERVAL = 1800;   // dushman har 1800 sekundda (6 kun) keladi
+const GUARD_RANGE = 30;        // qorovul shu masofadagi dushmanni ko'radi
+const enemies = [];
+let gameTime = 0;
+let nextEnemyAt = ENEMY_INTERVAL;
+
+function giveGuard(npc) {
+  npc.job = 'qorovul';
+  npcMenu.style.display = 'none';
+  showMsg('Aholi qorovul bo\'ldi.');
+}
+
+function spawnEnemy() {
+  const ang = Math.random() * Math.PI * 2;
+  const x = Math.cos(ang) * 60, z = Math.sin(ang) * 60;
+  const actor = makeActor(x, z);
+  actor.yovuz = true;
+  applyFrame(actor);
+  enemies.push({ actor, x, z, warned: false, hp: 30, cd: 0 });
+}
+
+function removeEnemy(e) {
+  scene.remove(e.actor.sprite);
+  const i = enemies.indexOf(e);
+  if (i >= 0) enemies.splice(i, 1);
+}
+
+function updateEnemies(dt) {
+  gameTime += dt;
+  if (gameTime >= nextEnemyAt) {
+    spawnEnemy();
+    nextEnemyAt += ENEMY_INTERVAL;
+    showMsg('Dushman yaqinlashmoqda!');
+  }
+  for (const e of [...enemies]) {
+
+    // Qorovullar dushmanni ko'rsa, ogohlantiradi (har bir dushman uchun bir marta)
+    if (!e.warned) {
+      for (const n of NPCS) {
+        if (n.job !== 'qorovul') continue;
+        const d = Math.hypot(n.mesh.position.x - e.x, n.mesh.position.z - e.z);
+        if (d < GUARD_RANGE) {
+          e.warned = true;
+          showMsg('Ogohlantirish: qorovul dushmanni ko\'rdi!');
+          break;
+        }
+      }
+    }
+  }
+}
+
+// ===== Jang =====
+const PLAYER_HP = 50;
+const RESPAWN_TIME = 30;
+
+function dist2(ax, az, bx, bz) {
+  return Math.hypot(ax - bx, az - bz);
+}
+
+function respawnPlayer() {
+  state.dead = false;
+  state.hp = PLAYER_HP;
+  state.deadTimer = 0;
+  playerFloor = 0;
+  player.position.set(-2, 0, -1.5);   // qahramonning uyi, qabulchi xonasi
+  player.visible = true;
+  showMsg('Siz uyingizda qayta paydo bo\'ldingiz.');
+}
+
+function giveWeapon(npc) {
+  if (!removeItem('qilich', 1)) {
+    showMsg('Qilich yo\'q.');
+    return;
+  }
+  npc.job = 'askar';
+  npc.hp = 20;
+  npc.cd = 0;
+  npcMenu.style.display = 'none';
+  showMsg('Aholi askar bo\'ldi.');
+}
+
+// Qahramon qilich bilan uradi (yaqindagi yovuzga, 10 zarar)
+function strikeEnemy() {
+  if (state.dead || state.strikeCd > 0) return;
+  let et = null, bd = 2.5;
+  for (const e of enemies) {
+    const d = dist2(player.position.x, player.position.z, e.x, e.z);
+    if (d < bd) { bd = d; et = e; }
+  }
+  if (!et) return;
+  state.strikeCd = 0.8;
+  et.hp -= 10;
+  if (et.hp <= 0) {
+    showMsg('Yovuz yengildi!');
+    removeEnemy(et);
+  }
+}
+
+function updateCombat(dt) {
+  state.strikeCd = Math.max(0, state.strikeCd - dt);
+
+  // Qahramon o'limi va qayta paydo bo'lishi
+  if (state.dead) {
+    state.deadTimer -= dt;
+    if (state.deadTimer <= 0) respawnPlayer();
+  } else if (state.hp <= 0) {
+    state.dead = true;
+    state.deadTimer = RESPAWN_TIME;
+    player.visible = false;
+    showMsg('Siz yiqildingiz. 30 soniyadan keyin uyingizda qayta paydo bo\'lasiz.');
+  }
+
+  // Yovuzlar: eng yaqin qahramon, askar yoki aholiga yuradi va uradi
+  for (const e of [...enemies]) {
+    e.cd = Math.max(0, (e.cd || 0) - dt);
+    let target = null, bd = 20;
+    if (!state.dead) {
+      const d = dist2(player.position.x, player.position.z, e.x, e.z);
+      if (d < bd) { bd = d; target = { kind: 'player' }; }
+    }
+    for (const n of NPCS) {
+      if (n.dead) continue;
+      const d = dist2(n.mesh.position.x, n.mesh.position.z, e.x, e.z);
+      if (d < bd) { bd = d; target = { kind: 'npc', n }; }
+    }
+    let tx = 0, tz = 0;   // nishon yo'q bo'lsa, qishloq markazi
+    if (target && target.kind === 'player') { tx = player.position.x; tz = player.position.z; }
+    else if (target) { tx = target.n.mesh.position.x; tz = target.n.mesh.position.z; }
+
+    const dx = tx - e.x, dz = tz - e.z, d0 = Math.hypot(dx, dz);
+    if (d0 > 1.2) {
+      const step = Math.min(1.2 * dt, d0);
+      e.x += dx / d0 * step;
+      e.z += dz / d0 * step;
+      tickAnim(e.actor, dt, 'walk');
+    } else {
+      tickAnim(e.actor, dt, 'idle');
+      if (target && e.cd <= 0) {
+        e.cd = 1;
+        if (target.kind === 'player') state.hp -= 5;
+        else damageNpc(target.n, 5);
+      }
+    }
+    e.actor.sprite.position.set(e.x, 0, e.z);
+  }
+
+  // Askarlar: yaqin yovuzga tashlanadi, yo'q bo'lsa uyiga qaytadi
+  for (const n of NPCS) {
+    if (n.job !== 'askar' || n.dead) continue;
+    n.cd = Math.max(0, (n.cd || 0) - dt);
+    let et = null, bd = 25;
+    for (const e of enemies) {
+      const d = dist2(n.mesh.position.x, n.mesh.position.z, e.x, e.z);
+      if (d < bd) { bd = d; et = e; }
+    }
+    if (!et) {
+      moveToward(n, n.home.x, n.home.y, dt);
+    } else if (bd > 1.2) {
+      moveToward(n, et.x, et.z, dt);
+    } else {
+      tickAnim(n.actor, dt, 'idle');
+      if (n.cd <= 0) {
+        n.cd = 1;
+        et.hp -= 5;
+        if (et.hp <= 0) {
+          showMsg('Askar yovuzni yengdi!');
+          removeEnemy(et);
+        }
+      }
+    }
+  }
+}
+
+function damageNpc(n, amount) {
+  n.hp -= amount;
+  if (n.hp <= 0) kill(n);
 }
 
 // Ustaxona: kichik xona, ichida usta
@@ -1234,6 +1431,8 @@ function doAction(kind) {
     if (nearNpc) openNpcMenu(nearNpc);
   } else if (kind === 'dig') {
     startDig();
+  } else if (kind === 'strike') {
+    strikeEnemy();
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -1264,6 +1463,8 @@ function spawnNPCs() {
       cool: 0,
       dead: false,
       job: null,            // null = kasbsiz, 'dehqon' = ketmonli dehqon
+      plots: new Set(),     // dehqonning o'z tomorqa kvadratlari ("x,z")
+      hp: 20,               // aholi joni
       nextMeal: Math.random() * DAY
     };
     assignBed(npc);
@@ -1317,6 +1518,11 @@ function updateNPC(npc, dt) {
   }
 
   // Harakat
+  if (npc.job === 'askar') return;   // harakat va animatsiya jang tizimida
+  if (npc.job === 'qorovul') {
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
   if (npc.job === 'dehqon') {
     farmerUpdate(npc, dt);
     return;
@@ -1391,7 +1597,7 @@ function update(dt) {
     .addScaledVector(right, jx);
 
   let playerState = 'idle';
-  if (move.lengthSq() > 0.0001) {
+  if (!state.dead && move.lengthSq() > 0.0001) {
     const strength = Math.min(move.length(), 1);
     if (move.length() > 1) move.normalize();
     const step = SPEED * dt;
@@ -1463,10 +1669,11 @@ function update(dt) {
 
   if (state.held === 'kravat' && houseAt(player.position.x, player.position.z)) kind = 'place';
   if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
+  if (!state.dead && enemies.some(e => dist2(player.position.x, player.position.z, e.x, e.z) < 2.5)) kind = 'strike';
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -1490,10 +1697,12 @@ function update(dt) {
 
   updateDig(dt);
   updateFields(dt);
+  updateEnemies(dt);
+  updateCombat(dt);
 
   // Holat paneli va xabar vaqti
   hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
-    '   Aholi: ' + NPCS.length +
+    '   Jon: ' + Math.max(0, Math.ceil(state.hp)) + '   Aholi: ' + NPCS.length +
     '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
   if (toastTimer > 0) {
     toastTimer -= dt;
@@ -1569,6 +1778,30 @@ async function init() {
       f.offset.x = 1;
       f.needsUpdate = true;
       farmFlip[n] = f;
+    }
+  });
+
+  const soldLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('askar_' + n + '.png')));
+  FRAME_NAMES.forEach((n, i) => {
+    soldTex[n] = soldLoaded[i];
+    if (soldLoaded[i]) {
+      const f = soldLoaded[i].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      soldFlip[n] = f;
+    }
+  });
+
+  const yovLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('yovuz_' + n + '.png')));
+  FRAME_NAMES.forEach((n, i) => {
+    yovTex[n] = yovLoaded[i];
+    if (yovLoaded[i]) {
+      const f = yovLoaded[i].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      yovFlip[n] = f;
     }
   });
 
