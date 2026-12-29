@@ -356,7 +356,7 @@ function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
   const set = a.guard
-    ? (a.flip ? guardFlip : guardTex)
+    ? guardTex
     : a.yovuz
     ? (a.flip ? yovFlip : yovTex)
     : a.soldier
