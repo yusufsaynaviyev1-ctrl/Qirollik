@@ -1397,9 +1397,9 @@ function updateCombat(dt) {
       if (d < bd) { bd = d; et = e; }
     }
     if (!et) {
-      moveToward(n, n.home.x, n.home.y, dt);
+      followPath(n, n.home.x, n.home.y, dt);
     } else if (bd > 1.2) {
-      moveToward(n, et.x, et.z, dt);
+      followPath(n, et.x, et.z, dt);
     } else {
       tickAnim(n.actor, dt, 'idle');
       if (n.cd <= 0) {
@@ -1418,6 +1418,62 @@ function updateCombat(dt) {
 function damageNpc(n, amount) {
   n.hp -= amount;
   if (n.hp <= 0) kill(n);
+}
+
+// ===== Askarlar uchun yo'l topish (devor va eshik orqali) =====
+const PATH_GRID = 0.5;
+const PATH_MIN = -40, PATH_MAX = 40;
+
+// Boshlang'ichdan maqsadgacha bo'sh kvadratlar bo'yicha eng qisqa yo'l
+function findPath(sx, sz, tx, tz) {
+  const N = Math.round((PATH_MAX - PATH_MIN) / PATH_GRID) + 1;
+  const toIdx = v => Math.round((v - PATH_MIN) / PATH_GRID);
+  const toW = i => PATH_MIN + i * PATH_GRID;
+  const si = toIdx(sx), sj = toIdx(sz), ti = toIdx(tx), tj = toIdx(tz);
+  if (si < 0 || sj < 0 || si >= N || sj >= N || ti < 0 || tj < 0 || ti >= N || tj >= N) return null;
+  const key = (i, j) => i * N + j;
+  const startK = key(si, sj), goalK = key(ti, tj);
+  const prev = new Map([[startK, -1]]);
+  const q = [[si, sj]];
+  let found = false;
+  for (let h = 0; h < q.length; h++) {
+    const [i, j] = q[h];
+    if (key(i, j) === goalK) { found = true; break; }
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const ni = i + di, nj = j + dj;
+      if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
+      const nk = key(ni, nj);
+      if (prev.has(nk)) continue;
+      if (nk !== goalK && blocked(toW(ni), toW(nj), 0, false)) continue;
+      prev.set(nk, key(i, j));
+      q.push([ni, nj]);
+    }
+  }
+  if (!found) return null;
+  const path = [];
+  let k = goalK;
+  while (k !== -1 && k !== startK) {
+    path.push({ x: toW(Math.floor(k / N)), z: toW(k % N) });
+    k = prev.get(k);
+  }
+  path.reverse();
+  return path;
+}
+
+// Askar yo'l bo'yicha yuradi. Nishon ancha o'zgarsa yoki yo'l tugasa, qayta hisoblaydi.
+function followPath(n, tx, tz, dt) {
+  n.pathT = (n.pathT || 0) - dt;
+  const moved = !n.goal || Math.hypot(n.goal.x - tx, n.goal.z - tz) > 1.5;
+  if (moved || n.pathT <= 0 || !n.path || n.path.length === 0) {
+    n.path = findPath(n.mesh.position.x, n.mesh.position.z, tx, tz) || [];
+    n.goal = { x: tx, z: tz };
+    n.pathT = 1;
+  }
+  if (n.path.length === 0) {
+    moveToward(n, tx, tz, dt);      // yo'l topilmasa, to'g'ridan-to'g'ri
+    return;
+  }
+  if (moveToward(n, n.path[0].x, n.path[0].z, dt)) n.path.shift();
 }
 
 // Ustaxona: kichik xona, ichida usta
