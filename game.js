@@ -33,6 +33,7 @@ function loadTex(url) {
 }
 let brickTex = null, doorTex = null, windowTex = null;
 let bedModel = null;   // bed.glb (Kenney, CC0)
+let wallModel = null;  // wall.glb (Kenney, CC0)
 const frameTex = {};
 const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
@@ -77,13 +78,30 @@ function leafMat(tex, fallbackColor) {
 // Devor bo'lagi (ko'rinish uchun)
 function wallPiece(group, axis, fixed, a, b, y0, y1) {
   const len = b - a, h = y1 - y0;
-  const w = axis === 'x' ? len : WALL_T;
-  const d = axis === 'x' ? WALL_T : len;
   const cx = axis === 'x' ? (a + b) / 2 : fixed;
   const cz = axis === 'x' ? fixed : (a + b) / 2;
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), brickMat(len, h));
-  m.position.set(cx, y0 + h / 2, cz);
-  group.add(m);
+  const wrap = new THREE.Group();
+  wrap.position.set(cx, y0, cz);
+  if (axis === 'z') wrap.rotation.y = Math.PI / 2;
+  if (wallModel) {
+    // wall.glb ni kerakli uzunlik, balandlik va qalinlikka cho'zamiz
+    const obj = wallModel.clone();
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3());
+    const c = box.getCenter(new THREE.Vector3());
+    const sx = len / Math.max(size.x, 0.001);
+    const sy = h / Math.max(size.y, 0.001);
+    const sz = WALL_T / Math.max(size.z, 0.001);
+    obj.scale.set(sx, sy, sz);
+    obj.position.set(-c.x * sx, -box.min.y * sy, -c.z * sz);
+    wrap.add(obj);
+  } else {
+    // Model yuklanmasa, oddiy devor
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, h, WALL_T), brickMat(len, h));
+    m.position.set(0, h / 2, 0);
+    wrap.add(m);
+  }
+  group.add(wrap);
 }
 
 // Devor to'qnashuvi (faqat qattiq qismlar)
@@ -191,6 +209,16 @@ function loadScript(url) {
     s.onerror = reject;
     document.head.appendChild(s);
   });
+}
+
+// Istalgan GLB modelni yuklaydi (GLTFLoader allaqachon yuklangan bo'lishi kerak)
+async function loadNamedModel(file) {
+  try {
+    const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().load(file, res, undefined, rej));
+    return gltf.scene;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function loadBedModel() {
@@ -803,6 +831,7 @@ async function init() {
   applyFrame(playerActor);
 
   bedModel = await loadBedModel();
+  wallModel = await loadNamedModel('wall.glb');
 
   makeHouse(10, -10);
   makeHouse(-15, 12);
