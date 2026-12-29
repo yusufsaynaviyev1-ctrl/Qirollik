@@ -2420,6 +2420,7 @@ async function init() {
   scene.add(chestMesh);
 
   spawnNPCs();
+  loadGame();
   showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
   else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
@@ -2546,6 +2547,17 @@ function openSettings() {
   closeBtn.addEventListener('click', () => { settingsPanel.style.display = 'none'; });
   settingsPanel.appendChild(closeBtn);
 
+  const newBtn = document.createElement('button');
+  newBtn.textContent = 'Yangi o\'yin';
+  newBtn.style.cssText = 'display:block;width:100%;margin-top:10px;padding:10px;font-size:15px;';
+  newBtn.addEventListener('click', () => {
+    if (!confirm('Saqlangan o\'yin o\'chirilsinmi?')) return;
+    canSave = false;
+    localStorage.removeItem(SAVE_KEY);
+    location.reload();
+  });
+  settingsPanel.appendChild(newBtn);
+
   settingsPanel.style.display = 'block';
 }
 
@@ -2563,5 +2575,143 @@ for (const el of [craftMenu, npcMenu, settingsPanel, invPanel]) {
   el.style.overflowY = 'auto';
   el.style.webkitOverflowScrolling = 'touch';
 }
+
+// ===== Qurilish: devor, darvoza, minora =====
+const BUILT = [];
+const COST = { devor: 2, darvoza: 3, minora: 8 };
+
+function build(kind) {
+  if (playerFloor !== 0) return showMsg('Faqat yerda qurish mumkin.');
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const px = player.position.x + fx * 2, pz = player.position.z + fz * 2;
+  const axis = Math.abs(fx) > Math.abs(fz) ? 'z' : 'x';   // devor yuzingizga ko'ndalang turadi
+  const odd = v => 2 * Math.floor(v / 2) + 1, even = v => 2 * Math.round(v / 2);
+  let cx, cz;
+  if (kind === 'minora') { cx = odd(px); cz = odd(pz); }
+  else if (axis === 'x') { cx = even(px); cz = odd(pz); }
+  else { cx = odd(px); cz = even(pz); }
+  if (BUILT.some(b => b.x === cx && b.z === cz)) return showMsg('Bu yer band.');
+  if (kind !== 'minora' && blocked(cx, cz, 0)) return showMsg('Bu yer band.');
+  if (Math.hypot(player.position.x - cx, player.position.z - cz) < (kind === 'minora' ? 1.8 : 0.8)) return showMsg('Biroz orqaga turing.');
+  if (!removeItem('stone', COST[kind])) return showMsg('Tosh yetmaydi: ' + COST[kind] + ' ta kerak.');
+  makeBuilding(kind, cx, cz, axis);
+  saveGame();
+}
+
+function makeBuilding(kind, cx, cz, axis) {
+  const group = new THREE.Group(), start = OBSTACLES.length;
+  if (kind === 'minora') {
+    const mat = new THREE.MeshLambertMaterial({ color: 0x9e9e9e });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.15, 6, 10), mat);
+    body.position.set(cx, 3, cz);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.4, 1.8, 10), new THREE.MeshLambertMaterial({ color: 0x8b3a2b }));
+    roof.position.set(cx, 6.9, cz);
+    group.add(body, roof);
+    OBSTACLES.push({ minX: cx - 1, maxX: cx + 1, minZ: cz - 1, maxZ: cz + 1 });
+  } else {
+    const fixed = axis === 'x' ? cz : cx, mid = axis === 'x' ? cx : cz;
+    const gate = kind === 'darvoza' ? [{ x0: mid - 0.7, x1: mid + 0.7, y1: 2.6, kind: 'door' }] : [];
+    buildWall(group, axis, fixed, mid - 1, mid + 1, gate, 3);
+  }
+  scene.add(group);
+  BUILT.push({ kind, axis, x: cx, z: cz, group, obs: OBSTACLES.slice(start), cost: COST[kind] });
+}
+
+function demolish() {
+  const d = b => Math.hypot(player.position.x - b.x, player.position.z - b.z);
+  const b = BUILT.slice().sort((p, q) => d(p) - d(q))[0];
+  if (!b || d(b) > 4) return showMsg('Yaqinda buzadigan narsa yo\'q.');
+  scene.remove(b.group);
+  for (const o of b.obs) OBSTACLES.splice(OBSTACLES.indexOf(o), 1);
+  BUILT.splice(BUILT.indexOf(b), 1);
+  addItem('stone', b.cost);
+  saveGame();
+}
+
+const buildBtn = document.createElement('button');
+buildBtn.textContent = 'Qurish';
+buildBtn.style.cssText = 'position:fixed;right:10px;top:35%;padding:10px;font-size:15px;';
+const buildMenu = document.createElement('div');
+buildMenu.style.cssText = 'position:fixed;right:90px;top:30%;display:none;';
+for (const [text, fn] of [['Devor (2 tosh)', () => build('devor')], ['Darvoza (3 tosh)', () => build('darvoza')],
+  ['Minora (8 tosh)', () => build('minora')], ['Buzish', demolish]]) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.style.cssText = 'display:block;width:150px;margin:4px 0;padding:10px;font-size:14px;';
+  b.addEventListener('click', fn);
+  buildMenu.appendChild(b);
+}
+buildBtn.addEventListener('click', () => { buildMenu.style.display = buildMenu.style.display === 'none' ? 'block' : 'none'; });
+document.body.append(buildBtn, buildMenu);
+registerMovable(buildBtn, 'build');
+
+// ===== Saqlash =====
+const SAVE_KEY = 'qirolik-save-1';
+let canSave = false;
+
+function saveGame() {
+  if (!canSave) return;
+  const data = {
+    food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt,
+    pos: playerFloor === 0 ? [player.position.x, player.position.z] : null,
+    built: BUILT.map(b => [b.kind, b.x, b.z, b.axis]),
+    dug: [...dugCells.keys()], fields: [...fieldState],
+    beds: HOUSES.flatMap(h => h.bedObjs.slice(4).map(b => [b.x, b.z])),
+    npcs: NPCS.map(n => ({ x: n.mesh.position.x, z: n.mesh.position.z, job: n.job, hp: n.hp, plots: [...n.plots] }))
+  };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) {}
+}
+
+function loadGame() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) {}
+  canSave = true;
+  if (!d) return;
+  state.food = d.food; state.slots = d.slots; state.crafts = d.crafts;
+  gameTime = d.gameTime; nextEnemyAt = d.nextEnemyAt;
+  if (d.pos) player.position.set(d.pos[0], 0, d.pos[1]);
+  d.built.forEach(b => makeBuilding(...b));
+  for (const k of d.dug) {
+    const [x, z] = k.split(',').map(Number);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.03, z);
+    scene.add(m);
+    dugCells.set(k, m);
+  }
+  recomputeWater();
+  for (const [k, f] of d.fields) { fieldState.set(k, f); setFieldVisual(k); }
+  for (const [x, z] of d.beds) {
+    const h = houseAt(x, z);
+    if (h) { h.bedObjs.push(makeBed(scene, x, z)); h.beds++; }
+  }
+  while (NPCS.length > d.npcs.length) {
+    const n = NPCS.pop();
+    scene.remove(n.mesh);
+    if (n.houseRef) n.houseRef.bedsUsed--;
+  }
+  d.npcs.forEach((q, i) => {
+    let n = NPCS[i];
+    if (!n) {
+      const actor = makeActor(q.x, q.z);
+      n = { actor, mesh: actor.sprite, home: new THREE.Vector2(q.x, q.z), target: new THREE.Vector2(q.x, q.z),
+        wait: 0, hasBed: false, houseRef: null, hungry: false, weak: false, weakTime: 0, cool: 0, dead: false,
+        nextMeal: Math.random() * DAY, job: null, plots: new Set(), hp: 20 };
+      assignBed(n);
+      pickTarget(n);
+      NPCS.push(n);
+    }
+    n.mesh.position.set(q.x, 0, q.z);
+    n.job = q.job; n.hp = q.hp; n.plots = new Set(q.plots);
+    if (q.job === 'dehqon') setFarmer(n.actor, true);
+    else if (q.job === 'tosh') setLook(n.actor, 'konchi', true);
+    else if (q.job === 'qorovul') setLook(n.actor, 'guard', true);
+    else if (q.job === 'askar') { setLook(n.actor, 'soldier', true); n.home.set(q.x, q.z); n.cd = 0; }
+    else if (q.job) setLook(n.actor, 'otinchi', true);
+  });
+}
+
+setInterval(saveGame, 5000);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
 
 init();
