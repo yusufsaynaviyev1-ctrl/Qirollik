@@ -1398,7 +1398,7 @@ function updateCombat(dt) {
     }
     if (!et) {
       followPath(n, n.home.x, n.home.y, dt);
-    } else if (bd > 1.2) {
+    } else if (bd > 1.2 || !hasLine(n.mesh.position.x, n.mesh.position.z, et.x, et.z)) {
       followPath(n, et.x, et.z, dt);
     } else {
       tickAnim(n.actor, dt, 'idle');
@@ -1460,8 +1460,43 @@ function findPath(sx, sz, tx, tz) {
   return path;
 }
 
+// Ikki nuqta orasida devor yo'qmi (devor orqali urish mumkin emas)
+function hasLine(ax, az, bx, bz) {
+  const d = Math.hypot(bx - ax, bz - az);
+  const steps = Math.max(2, Math.ceil(d / 0.25));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    if (blocked(ax + (bx - ax) * t, az + (bz - az) * t, 0, false)) return false;
+  }
+  return true;
+}
+
+// Askar qotib qolsa, yaqin bo'sh joyga o'tkaziladi
+function unstick(n) {
+  const p = n.mesh.position;
+  for (let i = 0; i < 25; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const r = 0.8 + Math.random() * 1.5;
+    const x = p.x + Math.cos(ang) * r, z = p.z + Math.sin(ang) * r;
+    if (!blocked(x, z, 0, false)) {
+      p.x = x;
+      p.z = z;
+      n.path = [];
+      n.pathT = 0;
+      return;
+    }
+  }
+}
+
 // Askar yo'l bo'yicha yuradi. Nishon ancha o'zgarsa yoki yo'l tugasa, qayta hisoblaydi.
 function followPath(n, tx, tz, dt) {
+  // Qotib qolish tekshiruvi: 2 soniyada siljimasa, bo'sh joyga o'tkaziladi
+  if (!n.stuck) n.stuck = { x: n.mesh.position.x, z: n.mesh.position.z, t: 0 };
+  n.stuck.t += dt;
+  if (n.stuck.t >= 2) {
+    if (Math.hypot(n.mesh.position.x - n.stuck.x, n.mesh.position.z - n.stuck.z) < 0.2) unstick(n);
+    n.stuck = { x: n.mesh.position.x, z: n.mesh.position.z, t: 0 };
+  }
   n.pathT = (n.pathT || 0) - dt;
   const moved = !n.goal || Math.hypot(n.goal.x - tx, n.goal.z - tz) > 1.5;
   if (moved || n.pathT <= 0 || !n.path || n.path.length === 0) {
