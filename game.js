@@ -1259,6 +1259,11 @@ function removeEnemy(e) {
 
 function updateEnemies(dt) {
   gameTime += dt;
+  // Kun va tun: 150s kun, 60s shom, 60s tun, 30s tong
+  const t = gameTime % 300;
+  const night = t < 150 ? 0 : t < 210 ? (t - 150) / 60 : t < 270 ? 1 : (300 - t) / 30;
+  const light = "brightness(" + (1 - 0.6 * night).toFixed(2) + ")";
+  if (renderer.domElement.style.filter !== light) renderer.domElement.style.filter = light;
   if (gameTime >= nextEnemyAt) {
     spawnEnemy();   // har to'lqinda 1 ta yovuz
     nextEnemyAt += ENEMY_INTERVAL;
