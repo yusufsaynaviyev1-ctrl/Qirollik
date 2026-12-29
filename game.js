@@ -591,12 +591,8 @@ function endTouch(e) {
 renderer.domElement.addEventListener('touchend', endTouch);
 renderer.domElement.addEventListener('touchcancel', endTouch);
 
-// Sozlama: FOV 60 va 80 o'rtasida almashadi
-document.getElementById('settingsBtn').addEventListener('click', () => {
-  fovValue = fovValue === 60 ? 80 : 60;
-  camera.fov = fovValue;
-  camera.updateProjectionMatrix();
-});
+// Sozlama tugmasi: menyu ochiladi (ko'rish va tugmalar joylashuvi)
+document.getElementById('settingsBtn').addEventListener('click', () => openSettings());
 
 // Rejim tugmasi: tepadan yoki ko'z bilan
 const modeBtn = document.createElement('button');
@@ -1180,4 +1176,136 @@ async function init() {
   showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   requestAnimationFrame(animate);
 }
+// ===== Tugmalar joylashuvi va Sozlama menyusi =====
+const LAYOUT_KEY = 'qirolik-layout';
+let layout = {};
+try { layout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'); } catch (e) { layout = {}; }
+let editMode = false;
+const movables = [];
+
+function saveLayout() {
+  for (const m of movables) {
+    const r = m.el.getBoundingClientRect();
+    layout[m.key] = { x: r.left, y: r.top };
+  }
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) {}
+}
+
+function applyPos(el, p) {
+  el.style.left = p.x + 'px';
+  el.style.top = p.y + 'px';
+  el.style.right = 'auto';
+  el.style.bottom = 'auto';
+  el.style.transform = 'none';
+}
+
+function setEditVisual(on) {
+  for (const m of movables) m.el.style.outline = on ? '2px dashed #ffeb3b' : '';
+}
+
+// Tugma tahrirlash rejimida sudralib joyini o'zgartiriladi
+function registerMovable(el, key) {
+  movables.push({ el, key });
+  if (layout[key]) applyPos(el, layout[key]);
+  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  el.addEventListener('pointerdown', e => {
+    if (!editMode) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+    applyPos(el, { x: ox, y: oy });
+    dragging = true;
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    el.style.left = (ox + e.clientX - sx) + 'px';
+    el.style.top = (oy + e.clientY - sy) + 'px';
+  });
+  const stop = () => { if (dragging) { dragging = false; saveLayout(); } };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+}
+
+// Tahrirlash rejimida tugma bosilganda uning amali ishlamasin
+document.addEventListener('click', e => {
+  if (!editMode) return;
+  if (movables.some(m => m.el.contains(e.target))) e.stopPropagation();
+}, true);
+
+// Tahrirlash rejimi paneli
+const editBar = document.createElement('div');
+editBar.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.8);' +
+  'color:#fff;padding:8px 12px;border-radius:10px;display:none;font-size:14px;';
+editBar.textContent = 'Tugmalarni suring. Tayyor bo\'lganda bosing: ';
+const doneBtn = document.createElement('button');
+doneBtn.textContent = 'Tayyor';
+doneBtn.addEventListener('click', () => {
+  editMode = false;
+  saveLayout();
+  setEditVisual(false);
+  editBar.style.display = 'none';
+  showMsg('Tugmalar joylashuvi saqlandi.');
+});
+editBar.appendChild(doneBtn);
+document.body.appendChild(editBar);
+
+// Sozlama menyusi
+const settingsPanel = document.createElement('div');
+settingsPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.9);' +
+  'color:#fff;padding:16px;border-radius:12px;display:none;min-width:260px;font-size:16px;';
+document.body.appendChild(settingsPanel);
+
+function openSettings() {
+  settingsPanel.innerHTML = '';
+  const title = document.createElement('div');
+  title.textContent = 'Sozlama';
+  title.style.cssText = 'font-weight:bold;margin-bottom:10px;';
+  settingsPanel.appendChild(title);
+
+  const fovLabel = document.createElement('div');
+  fovLabel.textContent = 'Ko\'rish burchagi (FOV): ' + fovValue;
+  const fovSlider = document.createElement('input');
+  fovSlider.type = 'range';
+  fovSlider.min = 40;
+  fovSlider.max = 100;
+  fovSlider.value = fovValue;
+  fovSlider.style.cssText = 'width:100%;margin:8px 0;';
+  fovSlider.addEventListener('input', () => {
+    fovValue = Number(fovSlider.value);
+    camera.fov = fovValue;
+    camera.updateProjectionMatrix();
+    fovLabel.textContent = 'Ko\'rish burchagi (FOV): ' + fovValue;
+  });
+  settingsPanel.appendChild(fovLabel);
+  settingsPanel.appendChild(fovSlider);
+
+  const editBtn = document.createElement('button');
+  editBtn.textContent = 'Tugmalarni o\'zgartirish';
+  editBtn.style.cssText = 'display:block;width:100%;margin:10px 0;padding:10px;font-size:15px;';
+  editBtn.addEventListener('click', () => {
+    settingsPanel.style.display = 'none';
+    editMode = true;
+    setEditVisual(true);
+    editBar.style.display = 'block';
+  });
+  settingsPanel.appendChild(editBtn);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = 'Yopish';
+  closeBtn.style.cssText = 'display:block;width:100%;padding:10px;font-size:15px;';
+  closeBtn.addEventListener('click', () => { settingsPanel.style.display = 'none'; });
+  settingsPanel.appendChild(closeBtn);
+
+  settingsPanel.style.display = 'block';
+}
+
+// Barcha tugmalarni sudralishga tayyorlaymiz
+registerMovable(document.getElementById('settingsBtn'), 'settings');
+registerMovable(modeBtn, 'mode');
+registerMovable(invBtn, 'inv');
+registerMovable(interactBtn, 'interact');
+registerMovable(actionBtn, 'action');
+registerMovable(hotbar, 'hotbar');
+
 init();
