@@ -391,7 +391,7 @@ function buildPlayerHouse() {
     { kind: 'window', x0: 1.4, x1: 2.6, y0: 1.2, y1: 2.6 }
   ], H2);
   buildWall(g, 'x', half, -half, half, [
-    { kind: 'door', x0: -0.6, x1: 0.6, y0: 0, y1: 2.2 }
+    { kind: 'door', x0: -2.6, x1: -1.4, y0: 0, y1: 2.2 }
   ], H2);
   buildWall(g, 'z', -half, -half, half, [
     { kind: 'window', x0: -0.6, x1: 0.6, y0: 1.2, y1: 2.6 }
@@ -423,7 +423,7 @@ function buildPlayerHouse() {
   g.add(ramp);
 
   // Eshik va derazalar (animatsiya bilan)
-  makeDoor(g, 'x', half, 0, 1.2);
+  makeDoor(g, 'x', half, -2, 1.2);
   makeWindow(g, 'x', -half, -2, 1.2);
   makeWindow(g, 'x', -half, 2, 1.2);
   makeWindow(g, 'z', -half, 0, 1.2);
