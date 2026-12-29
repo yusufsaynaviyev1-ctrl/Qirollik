@@ -2227,8 +2227,8 @@ async function init() {
   buildPlayerHouse();
   buildWorkshop();
   buildRiver();
-  treeModel = await loadNamedModel('tree.glb');
-  rockModel = await loadNamedModel('rock.glb');
+  treeModel = await loadNamedModel('tree_default.glb');
+  rockModel = await loadNamedModel('stone_largeA.glb');
   buildNodes();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
