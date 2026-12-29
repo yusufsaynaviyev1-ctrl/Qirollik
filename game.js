@@ -808,6 +808,7 @@ const ITEM_LABEL = { wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 
 
 function renderSlot(el, s) {
   el.innerHTML = '';
+  el.dataset.item = s ? s.type : '';
   if (!s) return;
   const name = document.createElement('div');
   name.textContent = ITEM_LABEL[s.type] || s.type;
@@ -2211,9 +2212,10 @@ function update(dt) {
   hpText.textContent = 'Jon: ' + Math.max(0, Math.ceil(state.hp)) + ' / ' + PLAYER_HP;
 
   // Holat paneli va xabar vaqti
-  hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
-    '   Aholi: ' + NPCS.length +
-    '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
+  const hudHtml = '<span class="stat food">Ovqat: ' + state.food + '</span><span class="stat wood">Yog\'och: ' + countItem('wood') +
+    '</span><span class="stat stone">Tosh: ' + countItem('stone') + '</span><span class="stat people">Aholi: ' + NPCS.length +
+    '</span><span class="stat floor">Qavat: ' + playerFloor + ' (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')</span>';
+  if (hud.dataset.html !== hudHtml) { hud.dataset.html = hudHtml; hud.innerHTML = hudHtml; }
   if (toastTimer > 0) {
     toastTimer -= dt;
     if (toastTimer <= 0) toast.style.display = 'none';
@@ -2390,7 +2392,7 @@ async function init() {
   requestAnimationFrame(animate);
 }
 // ===== Tugmalar joylashuvi va Sozlama menyusi =====
-const LAYOUT_KEY = 'qirolik-layout';
+const LAYOUT_KEY = 'qirolik-layout-2';
 let layout = {};
 try { layout = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}'); } catch (e) { layout = {}; }
 let editMode = false;
