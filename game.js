@@ -105,13 +105,15 @@ function wallPiece(group, axis, fixed, a, b, y0, y1) {
 }
 
 // Devor to'qnashuvi (faqat qattiq qismlar)
+let BUILD_FLOOR;   // qurilayotgan devor qaysi qavatga tegishli (undefined = ikkala qavat)
+
 function addCollision(axis, fixed, a, b) {
-  if (axis === 'x') OBSTACLES.push({ minX: a, maxX: b, minZ: fixed - WALL_T / 2, maxZ: fixed + WALL_T / 2 });
-  else OBSTACLES.push({ minX: fixed - WALL_T / 2, maxX: fixed + WALL_T / 2, minZ: a, maxZ: b });
+  if (axis === 'x') OBSTACLES.push({ minX: a, maxX: b, minZ: fixed - WALL_T / 2, maxZ: fixed + WALL_T / 2, floor: BUILD_FLOOR });
+  else OBSTACLES.push({ minX: fixed - WALL_T / 2, maxX: fixed + WALL_T / 2, minZ: a, maxZ: b, floor: BUILD_FLOOR });
 }
 
 // Devor teshiklar (eshik, deraza) bilan
-function buildWall(group, axis, fixed, from, to, openings) {
+function buildWall(group, axis, fixed, from, to, openings, hgt = WALL_H) {
   const ops = openings.slice().sort((p, q) => p.x0 - q.x0);
   let cursor = from;
   const segs = [];
@@ -124,13 +126,13 @@ function buildWall(group, axis, fixed, from, to, openings) {
 
   for (const s of segs) {
     if (!s.op) {
-      wallPiece(group, axis, fixed, s.a, s.b, 0, WALL_H);
+      wallPiece(group, axis, fixed, s.a, s.b, 0, hgt);
       addCollision(axis, fixed, s.a, s.b);
     } else if (s.op.kind === 'door') {
-      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
+      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, hgt);
     } else {
       wallPiece(group, axis, fixed, s.a, s.b, 0, s.op.y0);
-      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
+      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, hgt);
       addCollision(axis, fixed, s.a, s.b);
     }
   }
@@ -176,7 +178,7 @@ function makeWindow(group, axis, fixed, center, width) {
 }
 
 // Kravat: bed.glb modeli. Yuklanmasa, oddiy jigarrang quti chiziladi.
-function makeBed(group, x, z) {
+function makeBed(group, x, z, y = 0) {
   const wrap = new THREE.Group();
   if (bedModel) {
     const obj = bedModel.clone();
@@ -195,7 +197,7 @@ function makeBed(group, x, z) {
     box.position.y = 0.25;
     wrap.add(box);
   }
-  wrap.position.set(x, 0, z);
+  wrap.position.set(x, y, z);
   group.add(wrap);
   return {};
 }
@@ -332,8 +334,117 @@ function applyFacing(actor, screenX) {
   }
 }
 
-// Qahramon
-const playerActor = makeActor(0, 0);
+// ===== Qahramonning 2 qavatli uyi (markazda) =====
+const PH = { half: 4, H1: 3.5, H2: 7 };
+const STAIRS = { x0: 1.0, x1: 3.8, z0: 2.0, z1: 3.8, rise: 3.5 };
+let playerFloor = 0;   // 0 = pastki qavat, 1 = yuqori qavat
+
+function inStairs(x, z) {
+  return x > STAIRS.x0 && x < STAIRS.x1 && z > STAIRS.z0 && z < STAIRS.z1;
+}
+
+// Zina bo'yicha balandlik: x ortgani sari ko'tariladi
+function stairY(x) {
+  const t = Math.min(Math.max((x - STAIRS.x0) / (STAIRS.x1 - STAIRS.x0), 0), 1);
+  return t * STAIRS.rise;
+}
+
+// Qahramon bir nuqtadan ikkinchisiga o'tishi mumkinmi
+function canMove(fx, fz, tx, tz) {
+  if (blocked(tx, tz, playerFloor)) return false;
+  // Yuqori qavatdan zinaga faqat yuqori uchi (sharq) tomondan kirish mumkin
+  if (playerFloor === 1 && inStairs(tx, tz) && !inStairs(fx, fz) && fx < STAIRS.x1) return false;
+  return true;
+}
+
+// Qahramon balandligi: zinada ko'tariladi, yuqori qavatda H1 da turadi
+function updatePlayerHeight() {
+  const x = player.position.x, z = player.position.z;
+  if (inStairs(x, z)) {
+    const y = stairY(x);
+    player.position.y = y;
+    playerFloor = y > 1.75 ? 1 : 0;
+  } else if (playerFloor === 1) {
+    player.position.y = PH.H1;
+  } else {
+    player.position.y = 0;
+  }
+}
+
+function buildPlayerHouse() {
+  const { half, H1, H2 } = PH;
+  const g = new THREE.Group();
+  const slabMat = new THREE.MeshLambertMaterial({ color: 0xb08a5a });
+
+  // Pastki qavat pol
+  const floorMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2 * half, 2 * half),
+    new THREE.MeshLambertMaterial({ color: 0x9c7a55 })
+  );
+  floorMesh.rotation.x = -Math.PI / 2;
+  floorMesh.position.set(0, 0.02, 0);
+  g.add(floorMesh);
+
+  // Tashqi devorlar (2 qavat balandligida)
+  buildWall(g, 'x', -half, -half, half, [
+    { kind: 'window', x0: -2.6, x1: -1.4, y0: 1.2, y1: 2.6 },
+    { kind: 'window', x0: 1.4, x1: 2.6, y0: 1.2, y1: 2.6 }
+  ], H2);
+  buildWall(g, 'x', half, -half, half, [
+    { kind: 'door', x0: -0.6, x1: 0.6, y0: 0, y1: 2.2 }
+  ], H2);
+  buildWall(g, 'z', -half, -half, half, [
+    { kind: 'window', x0: -0.6, x1: 0.6, y0: 1.2, y1: 2.6 }
+  ], H2);
+  buildWall(g, 'z', half, -half, half, [
+    { kind: 'window', x0: -2.6, x1: -1.4, y0: 1.2, y1: 2.6 }
+  ], H2);
+
+  // Pastki qavat ichki devori (x = 0): reception va ombor o'rtasida yo'lak
+  BUILD_FLOOR = 0;
+  buildWall(g, 'z', 0, -half, half, [
+    { kind: 'door', x0: -0.6, x1: 0.6, y0: 0, y1: 2.2 }
+  ], H1);
+  BUILD_FLOOR = undefined;
+
+  // Yuqori qavat poli (zina teshigi bor)
+  const slabs = [[-half, half, -half, 2], [-half, 1, 2, half], [3.8, half, 2, half]];
+  for (const [a, b, c, d] of slabs) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, 0.2, d - c), slabMat);
+    m.position.set((a + b) / 2, H1 - 0.1, (c + d) / 2);
+    g.add(m);
+  }
+
+  // Zina (qiya)
+  const sx = STAIRS.x1 - STAIRS.x0, sy = STAIRS.rise;
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(sx, sy), 0.2, 1.6), slabMat);
+  ramp.position.set((STAIRS.x0 + STAIRS.x1) / 2, sy / 2, (STAIRS.z0 + STAIRS.z1) / 2);
+  ramp.rotation.z = Math.atan2(sy, sx);
+  g.add(ramp);
+
+  // Eshik va derazalar (animatsiya bilan)
+  makeDoor(g, 'x', half, 0, 1.2);
+  makeWindow(g, 'x', -half, -2, 1.2);
+  makeWindow(g, 'x', -half, 2, 1.2);
+  makeWindow(g, 'z', -half, 0, 1.2);
+  makeWindow(g, 'z', half, -2, 1.2);
+
+  // Yuqori qavatdagi kravat
+  makeBed(g, -2, 1, H1);
+
+  // Tom
+  const roof = new THREE.Mesh(
+    new THREE.BoxGeometry(2 * half + 0.4, 0.4, 2 * half + 0.4),
+    new THREE.MeshLambertMaterial({ color: 0x8b3a2b })
+  );
+  roof.position.set(0, H2 + 0.2, 0);
+  g.add(roof);
+
+  scene.add(g);
+}
+
+// Qahramon (uy tashqarisida boshlanadi)
+const playerActor = makeActor(0, 9);
 const player = playerActor.sprite;
 
 // Ichki tekshiruv: nuqta quti ichida bo'lsa (radius bilan)
@@ -342,8 +453,9 @@ function inBox(x, z, o, r) {
 }
 
 // Qahramon yoki odam shu nuqtada to'qnashadimi
-function blocked(x, z) {
+function blocked(x, z, floor = 0) {
   for (const o of OBSTACLES) {
+    if (o.floor !== undefined && o.floor !== floor) continue;
     if (inBox(x, z, o, PLAYER_RADIUS)) return true;
   }
   for (const d of DOORS) {
@@ -499,7 +611,7 @@ interactBtn.addEventListener('click', () => toggle(nearest));
 
 // ===== Aholi tizimi =====
 let receptionist = null;
-const CHEST_POS = { x: 14, z: -16 };
+const CHEST_POS = { x: 2.5, z: -2.5 };   // ombor (pastki qavat, sharq xona)
 let nearAction = null;
 
 // Kravat berish: bo'sh kravatli uy topsa, odamga joy beradi
@@ -705,12 +817,13 @@ function update(dt) {
     const px = player.position.x, pz = player.position.z;
     const nx = px + move.x * step;
     const nz = pz + move.z * step;
-    if (!blocked(nx, pz)) player.position.x = nx;
-    if (!blocked(player.position.x, nz)) player.position.z = nz;
+    if (canMove(px, pz, nx, pz)) player.position.x = nx;
+    if (canMove(player.position.x, pz, player.position.x, nz)) player.position.z = nz;
 
     applyFacing(playerActor, move.dot(right));
     playerState = strength > 0.8 ? 'run' : 'walk';
   }
+  updatePlayerHeight();
   tickAnim(playerActor, dt, playerState);
 
   // Qabulchi (qotib turadi, faqat animatsiya)
@@ -840,9 +953,10 @@ async function init() {
   makeHouse(-6, -16);
   makeHouse(20, 6);
   makeHouse(-24, -4);
+  buildPlayerHouse();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
-  receptionist = makeActor(4, -9);
+  receptionist = makeActor(-2, -1.5);   // qabulchi (pastki qavat, g'arb xona)
   receptionist.sprite.material.color.set(0xffe082);
   const chestMesh = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, 0.8, 0.8),
