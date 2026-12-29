@@ -58,7 +58,7 @@ const HOUSES = [];      // uylar (kravatlar bilan)
 // ===== 2-bosqich sozlamalari =====
 const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
-const state = { food: 30 };       // ombordagi ovqat (10 aholi uchun boshlang'ich zaxira)
+const state = { food: 30, wood: 20, stone: 10 };   // ombor: ovqat (10 aholi uchun zaxira), sinov uchun yog'och va tosh
 
 function brickMat(len, h) {
   let map = null;
@@ -400,6 +400,9 @@ function buildPlayerHouse() {
     { kind: 'window', x0: -2.6, x1: -1.4, y0: 1.2, y1: 2.6 }
   ], H2);
 
+  // Yuqori qavatda eshik teshigi yopiq: tepadagi devor (lintel) yuqori qavat balandligida
+  OBSTACLES.push({ minX: -2.6, maxX: -1.4, minZ: half - 0.15, maxZ: half + 0.15, floor: 1 });
+
   // Pastki qavat ichki devori (x = 0): reception va ombor o'rtasida yo'lak
   BUILD_FLOOR = 0;
   buildWall(g, 'z', 0, -half, half, [
@@ -669,10 +672,6 @@ function doAction(kind) {
       return;
     }
     for (const npc of weakOnes) raiseComplaint(npc);
-  } else if (kind === 'chest') {
-    state.food += 5;
-    showMsg('Omborga 5 ta ovqat qo\'shildi.');
-    resolveComplaints();
   }
 }
 actionBtn.addEventListener('click', () => doAction(nearAction));
@@ -855,8 +854,6 @@ function update(dt) {
                           player.position.z - receptionist.sprite.position.z);
     if (dr < bestD) { bestD = dr; kind = 'reception'; }
   }
-  const dc = Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z);
-  if (dc < bestD) { bestD = dc; kind = 'chest'; }
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Omborga ovqat qo\'shish (+5)';
@@ -882,7 +879,8 @@ function update(dt) {
   }
 
   // Holat paneli va xabar vaqti
-  hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length +
+  hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + state.wood + '   Tosh: ' + state.stone +
+    '   Aholi: ' + NPCS.length +
     '   Qavat: ' + playerFloor + '   (' + player.position.x.toFixed(1) + ', ' + player.position.z.toFixed(1) + ')';
   if (toastTimer > 0) {
     toastTimer -= dt;
