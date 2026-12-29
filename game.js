@@ -1,0 +1,762 @@
+// Qirollik o'yini: 2-bosqich. Aholi, ovqat, kravat, shikoyat. 5 daqiqa = 1 kun.
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd3ff);
+scene.fog = new THREE.Fog(0x9fd3ff, 60, 220);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 400);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(50, 80, 30);
+scene.add(sun);
+
+// Yer
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(2000, 2000),
+  new THREE.MeshLambertMaterial({ color: 0x6aa84f })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Rasmlar. Rasm topilmasa, oddiy rang ishlatiladi.
+const loader = new THREE.TextureLoader();
+function loadTex(url) {
+  return new Promise(resolve => {
+    loader.load(url, t => resolve(t), undefined, () => resolve(null));
+  });
+}
+let brickTex = null, doorTex = null, windowTex = null;
+const frameTex = {};
+const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
+const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
+
+// Animatsiya kadrlari
+const ANIM = {
+  idle: ['idle'],
+  walk: ['walk1', 'walk2', 'walk3', 'walk4'],
+  run: ['run1', 'run2', 'run3', 'run4']
+};
+const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1 };
+
+const WALL_H = 4;
+const WALL_T = 0.3;
+const PLAYER_RADIUS = 0.4;
+const OBSTACLES = [];   // doimiy devorlar (to'qnashuv)
+const DOORS = [];       // eshiklar
+const WINDOWS = [];     // derazalar
+const NPCS = [];        // aholi
+const HOUSES = [];      // uylar (kravatlar bilan)
+
+// ===== 2-bosqich sozlamalari =====
+const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
+const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
+const state = { food: 12 };       // ombordagi ovqat
+
+function brickMat(len, h) {
+  let map = null;
+  if (brickTex) {
+    map = brickTex.clone();
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(len / 1.5, h / 1.0);
+    map.needsUpdate = true;
+  }
+  return new THREE.MeshLambertMaterial({ map: map, color: map ? 0xffffff : 0xc8a27a });
+}
+
+function leafMat(tex, fallbackColor) {
+  return new THREE.MeshLambertMaterial({ map: tex || null, color: tex ? 0xffffff : fallbackColor });
+}
+
+// Devor bo'lagi (ko'rinish uchun)
+function wallPiece(group, axis, fixed, a, b, y0, y1) {
+  const len = b - a, h = y1 - y0;
+  const w = axis === 'x' ? len : WALL_T;
+  const d = axis === 'x' ? WALL_T : len;
+  const cx = axis === 'x' ? (a + b) / 2 : fixed;
+  const cz = axis === 'x' ? fixed : (a + b) / 2;
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), brickMat(len, h));
+  m.position.set(cx, y0 + h / 2, cz);
+  group.add(m);
+}
+
+// Devor to'qnashuvi (faqat qattiq qismlar)
+function addCollision(axis, fixed, a, b) {
+  if (axis === 'x') OBSTACLES.push({ minX: a, maxX: b, minZ: fixed - WALL_T / 2, maxZ: fixed + WALL_T / 2 });
+  else OBSTACLES.push({ minX: fixed - WALL_T / 2, maxX: fixed + WALL_T / 2, minZ: a, maxZ: b });
+}
+
+// Devor teshiklar (eshik, deraza) bilan
+function buildWall(group, axis, fixed, from, to, openings) {
+  const ops = openings.slice().sort((p, q) => p.x0 - q.x0);
+  let cursor = from;
+  const segs = [];
+  for (const op of ops) {
+    if (op.x0 > cursor) segs.push({ a: cursor, b: op.x0, op: null });
+    segs.push({ a: op.x0, b: op.x1, op: op });
+    cursor = op.x1;
+  }
+  if (cursor < to) segs.push({ a: cursor, b: to, op: null });
+
+  for (const s of segs) {
+    if (!s.op) {
+      wallPiece(group, axis, fixed, s.a, s.b, 0, WALL_H);
+      addCollision(axis, fixed, s.a, s.b);
+    } else if (s.op.kind === 'door') {
+      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
+    } else {
+      wallPiece(group, axis, fixed, s.a, s.b, 0, s.op.y0);
+      wallPiece(group, axis, fixed, s.a, s.b, s.op.y1, WALL_H);
+      addCollision(axis, fixed, s.a, s.b);
+    }
+  }
+}
+
+// Eshik: menteşa atrofida ochiladi
+function makeDoor(group, axis, fixed, center, width) {
+  const h = 2.2;
+  const hingeA = center - width / 2;
+  const pivot = new THREE.Group();
+  pivot.position.set(axis === 'x' ? hingeA : fixed, 0, axis === 'x' ? fixed : hingeA);
+  const leafGeo = axis === 'x' ? new THREE.BoxGeometry(width, h, 0.1) : new THREE.BoxGeometry(0.1, h, width);
+  const leaf = new THREE.Mesh(leafGeo, leafMat(doorTex, 0x8b5a2b));
+  leaf.position.set(axis === 'x' ? width / 2 : 0, h / 2, axis === 'x' ? 0 : width / 2);
+  pivot.add(leaf);
+  group.add(pivot);
+
+  const box = axis === 'x'
+    ? { minX: hingeA, maxX: hingeA + width, minZ: fixed - 0.1, maxZ: fixed + 0.1 }
+    : { minX: fixed - 0.1, maxX: fixed + 0.1, minZ: hingeA, maxZ: hingeA + width };
+  DOORS.push({
+    kind: 'door', pivot, angle: 0, target: 0, open: false, box,
+    x: axis === 'x' ? center : fixed, z: axis === 'x' ? fixed : center
+  });
+}
+
+// Deraza: qanot shaklida ochiladi
+function makeWindow(group, axis, fixed, center, width) {
+  const y0 = 1.2, hgt = 1.4;
+  const hingeA = center - width / 2;
+  const pivot = new THREE.Group();
+  pivot.position.set(axis === 'x' ? hingeA : fixed, y0, axis === 'x' ? fixed : hingeA);
+  const leafGeo = axis === 'x' ? new THREE.BoxGeometry(width, hgt, 0.08) : new THREE.BoxGeometry(0.08, hgt, width);
+  const leaf = new THREE.Mesh(leafGeo, leafMat(windowTex, 0x6b4a2b));
+  leaf.position.set(axis === 'x' ? width / 2 : 0, hgt / 2, axis === 'x' ? 0 : width / 2);
+  pivot.add(leaf);
+  group.add(pivot);
+
+  WINDOWS.push({
+    kind: 'window', pivot, angle: 0, target: 0, open: false,
+    x: axis === 'x' ? center : fixed, z: axis === 'x' ? fixed : center
+  });
+}
+
+// Uy: 4 devor, 1 eshik, 3 deraza, pol va tom. Uyda 4 ta kravat bor.
+function makeHouse(hx, hz) {
+  const g = new THREE.Group();
+  const x0 = hx - 3, x1 = hx + 3, z0 = hz - 3, z1 = hz + 3;
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 5.6),
+    new THREE.MeshLambertMaterial({ color: 0x9c7a55 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(hx, 0.02, hz);
+  g.add(floor);
+
+  buildWall(g, 'x', z0, x0, x1, [
+    { kind: 'window', x0: hx - 0.6, x1: hx + 0.6, y0: 1.2, y1: 2.6 }
+  ]);
+  buildWall(g, 'x', z1, x0, x1, [
+    { kind: 'door', x0: hx - 0.6, x1: hx + 0.6, y0: 0, y1: 2.2 },
+    { kind: 'window', x0: hx + 1.4, x1: hx + 2.6, y0: 1.2, y1: 2.6 }
+  ]);
+  buildWall(g, 'z', x0, z0, z1, [
+    { kind: 'window', x0: hz - 0.6, x1: hz + 0.6, y0: 1.2, y1: 2.6 }
+  ]);
+  buildWall(g, 'z', x1, z0, z1, [
+    { kind: 'window', x0: hz - 0.6, x1: hz + 0.6, y0: 1.2, y1: 2.6 }
+  ]);
+
+  makeDoor(g, 'x', z1, hx, 1.2);
+  makeWindow(g, 'x', z0, hx, 1.2);
+  makeWindow(g, 'x', z1, hx + 2, 1.2);
+  makeWindow(g, 'z', x0, hz, 1.2);
+  makeWindow(g, 'z', x1, hz, 1.2);
+
+  const roof = new THREE.Mesh(
+    new THREE.ConeGeometry(5, 3, 4),
+    new THREE.MeshLambertMaterial({ color: 0x8b3a2b })
+  );
+  roof.position.set(hx, 5.5, hz);
+  roof.rotation.y = Math.PI / 4;
+  g.add(roof);
+
+  scene.add(g);
+  HOUSES.push({ x: hx, z: hz, beds: 4, bedsUsed: 0 });
+}
+
+// Odam (sprite): har doim kameraga qaraydi, kadrlari harakatga qarab almashadi
+function makeActor(x, z) {
+  const mat = new THREE.SpriteMaterial({ map: null, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+  const sprite = new THREE.Sprite(mat);
+  sprite.center.set(0.5, 0);          // oyoq yerga tegib turadi
+  sprite.scale.set(1.18, 1.8, 1);
+  sprite.position.set(x, 0, z);
+  scene.add(sprite);
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false };
+  applyFrame(actor);
+  return actor;
+}
+
+function applyFrame(a) {
+  const list = ANIM[a.state];
+  const name = list[a.frame % list.length];
+  const src = a.flip ? flipTex : frameTex;
+  a.sprite.material.map = src[name] || null;
+  a.sprite.material.needsUpdate = true;
+}
+
+// state: 'idle', 'walk' yoki 'run'
+function tickAnim(a, dt, state) {
+  if (a.state !== state) {
+    a.state = state;
+    a.t = 0;
+    a.frame = 0;
+    applyFrame(a);
+  }
+  a.t += dt;
+  const ft = FRAME_TIME[state];
+  if (a.t >= ft) {
+    a.t -= ft;
+    a.frame = (a.frame + 1) % ANIM[state].length;
+    applyFrame(a);
+  }
+}
+
+// Rasm qaysi tomonga qaraganini ko'rsatadi: false = chapga qaragan.
+// Agar o'ngga yurganda teskari ko'rinsa, buni true ga o'zgartiring.
+const SOURCE_FACES_RIGHT = false;
+const SPRITE_W = 1.18;
+
+// Harakat ekrandagi o'ng/chap yo'nalishiga qarab rasmni ko'zgu qiladi
+function applyFacing(actor, screenX) {
+  if (Math.abs(screenX) < 0.01) return;
+  const mirror = (screenX < 0) === SOURCE_FACES_RIGHT;
+  if (mirror !== actor.flip) {
+    actor.flip = mirror;
+    applyFrame(actor);
+  }
+}
+
+// Qahramon
+const playerActor = makeActor(0, 0);
+const player = playerActor.sprite;
+
+// Ichki tekshiruv: nuqta quti ichida bo'lsa (radius bilan)
+function inBox(x, z, o, r) {
+  return x > o.minX - r && x < o.maxX + r && z > o.minZ - r && z < o.maxZ + r;
+}
+
+// Qahramon yoki odam shu nuqtada to'qnashadimi
+function blocked(x, z) {
+  for (const o of OBSTACLES) {
+    if (inBox(x, z, o, PLAYER_RADIUS)) return true;
+  }
+  for (const d of DOORS) {
+    if (Math.abs(d.angle) < 0.3 && inBox(x, z, d.box, PLAYER_RADIUS)) return true;
+  }
+  return false;
+}
+
+// Kamera holati
+let yaw = 0;
+let pitch = 0.5;
+let fovValue = 60;
+let mode = 'third'; // 'third' (tepadan) yoki 'first' (ko'z bilan)
+const CAM_DIST = 12;
+
+function clampPitch() {
+  if (mode === 'third') pitch = Math.min(Math.max(pitch, 0.05), 1.3);
+  else pitch = Math.min(Math.max(pitch, -1.2), 1.2);
+}
+
+// Klaviatura (kompyuterda test uchun)
+const keys = {};
+window.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// Telefon: chap tomonda joystick, o'ng tomonda ekranni surib kamerani boshqarish
+let joyId = null, joyCenter = { x: 0, y: 0 }, joyVec = { x: 0, y: 0 };
+let lookId = null, lookLast = { x: 0, y: 0 };
+const joyBase = document.getElementById('joyBase');
+const joyKnob = document.getElementById('joyKnob');
+const JOY_RADIUS = 60;
+
+renderer.domElement.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < window.innerWidth / 2 && joyId === null) {
+      joyId = t.identifier;
+      joyCenter = { x: t.clientX, y: t.clientY };
+      joyBase.style.left = joyCenter.x + 'px';
+      joyBase.style.top = joyCenter.y + 'px';
+      joyKnob.style.left = joyCenter.x + 'px';
+      joyKnob.style.top = joyCenter.y + 'px';
+      joyBase.style.display = 'block';
+      joyKnob.style.display = 'block';
+    } else if (t.clientX >= window.innerWidth / 2 && lookId === null) {
+      lookId = t.identifier;
+      lookLast = { x: t.clientX, y: t.clientY };
+    }
+  }
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyId) {
+      let dx = t.clientX - joyCenter.x;
+      let dy = t.clientY - joyCenter.y;
+      const len = Math.hypot(dx, dy);
+      if (len > JOY_RADIUS) {
+        dx = dx / len * JOY_RADIUS;
+        dy = dy / len * JOY_RADIUS;
+      }
+      joyKnob.style.left = (joyCenter.x + dx) + 'px';
+      joyKnob.style.top = (joyCenter.y + dy) + 'px';
+      joyVec = { x: dx / JOY_RADIUS, y: -dy / JOY_RADIUS };
+    } else if (t.identifier === lookId) {
+      yaw -= (t.clientX - lookLast.x) * 0.006;
+      pitch -= (t.clientY - lookLast.y) * 0.005;
+      clampPitch();
+      lookLast = { x: t.clientX, y: t.clientY };
+    }
+  }
+}, { passive: false });
+
+function endTouch(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyId) {
+      joyId = null;
+      joyVec = { x: 0, y: 0 };
+      joyBase.style.display = 'none';
+      joyKnob.style.display = 'none';
+    }
+    if (t.identifier === lookId) lookId = null;
+  }
+}
+renderer.domElement.addEventListener('touchend', endTouch);
+renderer.domElement.addEventListener('touchcancel', endTouch);
+
+// Sozlama: FOV 60 va 80 o'rtasida almashadi
+document.getElementById('settingsBtn').addEventListener('click', () => {
+  fovValue = fovValue === 60 ? 80 : 60;
+  camera.fov = fovValue;
+  camera.updateProjectionMatrix();
+});
+
+// Rejim tugmasi: tepadan yoki ko'z bilan
+const modeBtn = document.createElement('button');
+modeBtn.textContent = 'Ko\'z bilan';
+modeBtn.style.cssText = 'position:fixed;top:52px;right:12px;padding:8px 14px;font-size:16px;' +
+  'background:rgba(0,0,0,0.5);color:#fff;border:none;border-radius:8px;';
+document.body.appendChild(modeBtn);
+modeBtn.addEventListener('click', () => {
+  mode = mode === 'third' ? 'first' : 'third';
+  modeBtn.textContent = mode === 'third' ? 'Ko\'z bilan' : 'Tepadan';
+  clampPitch();
+});
+
+// Eshik/deraza tugmasi: qahramon yaqinida chiqadi
+const interactBtn = document.createElement('button');
+interactBtn.style.cssText = 'position:fixed;bottom:40px;right:20px;padding:12px 18px;font-size:16px;' +
+  'background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:10px;display:none;';
+document.body.appendChild(interactBtn);
+
+// Qabulchi va ombor tugmasi: pastda, o'rtada
+const actionBtn = document.createElement('button');
+actionBtn.style.cssText = 'position:fixed;bottom:40px;left:50%;transform:translateX(-50%);padding:12px 18px;' +
+  'font-size:16px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:10px;display:none;';
+document.body.appendChild(actionBtn);
+
+// Holat paneli (ovqat va aholi soni)
+const hud = document.createElement('div');
+hud.style.cssText = 'position:fixed;top:12px;left:12px;color:#fff;background:rgba(0,0,0,0.5);' +
+  'padding:6px 10px;border-radius:8px;font-size:15px;';
+document.body.appendChild(hud);
+
+// Xabar paneli
+const toast = document.createElement('div');
+toast.style.cssText = 'position:fixed;top:90px;left:50%;transform:translateX(-50%);color:#fff;' +
+  'background:rgba(0,0,0,0.7);padding:8px 14px;border-radius:8px;font-size:15px;display:none;' +
+  'max-width:80%;text-align:center;';
+document.body.appendChild(toast);
+let toastTimer = 0;
+function showMsg(text) {
+  toast.textContent = text;
+  toast.style.display = 'block';
+  toastTimer = 3;
+}
+
+let nearest = null;
+function findNearest() {
+  let best = null, bestD = 2.5;
+  for (const it of [...DOORS, ...WINDOWS]) {
+    const d = Math.hypot(player.position.x - it.x, player.position.z - it.z);
+    if (d < bestD) { bestD = d; best = it; }
+  }
+  return best;
+}
+function toggle(it) {
+  if (!it) return;
+  it.open = !it.open;
+  it.target = it.open ? -Math.PI / 2 : 0;
+}
+interactBtn.addEventListener('click', () => toggle(nearest));
+
+// ===== Aholi tizimi =====
+let receptionist = null;
+const CHEST_POS = { x: 14, z: -16 };
+let nearAction = null;
+
+// Kravat berish: bo'sh kravatli uy topsa, odamga joy beradi
+function assignBed(npc) {
+  const h = HOUSES.find(h => h.bedsUsed < h.beds);
+  if (!h) return false;
+  h.bedsUsed++;
+  npc.houseRef = h;
+  npc.hasBed = true;
+  npc.home.set(h.x, h.z + 4);
+  return true;
+}
+
+// Odam ovqat va kravat talab qiladi. Hal bo'lsa, shikoyat yopiladi.
+function resolveOne(npc) {
+  if (npc.dead) return;
+  if (npc.hungry && state.food > 0) {
+    state.food--;
+    npc.hungry = false;
+    showMsg('Aholi ovqat oldi.');
+  }
+  if (!npc.hasBed && assignBed(npc)) {
+    showMsg('Aholiga kravat topildi.');
+  }
+  if (npc.hungry) showMsg('Ombor bo\'sh: aholi ovqat kutmoqda.');
+  else if (!npc.hasBed) showMsg('Bo\'sh kravat yo\'q: aholi kutmoqda.');
+}
+
+function raiseComplaint(npc) {
+  if (npc.dead) return;
+  resolveOne(npc);
+}
+
+function resolveComplaints() {
+  for (const npc of [...NPCS]) {
+    if (npc.weak) resolveOne(npc);
+  }
+}
+
+// Aholi o'lganda
+function kill(npc) {
+  npc.dead = true;
+  scene.remove(npc.actor.sprite);
+  const i = NPCS.indexOf(npc);
+  if (i >= 0) NPCS.splice(i, 1);
+  if (npc.houseRef) npc.houseRef.bedsUsed = Math.max(0, npc.houseRef.bedsUsed - 1);
+  showMsg('Aholidan biri o\'ldi.');
+}
+
+function doAction(kind) {
+  if (kind === 'reception') {
+    const weakOnes = NPCS.filter(n => n.weak);
+    if (weakOnes.length === 0) {
+      showMsg('Hozir shikoyat yo\'q.');
+      return;
+    }
+    for (const npc of weakOnes) raiseComplaint(npc);
+  } else if (kind === 'chest') {
+    state.food += 5;
+    showMsg('Omborga 5 ta ovqat qo\'shildi.');
+    resolveComplaints();
+  }
+}
+actionBtn.addEventListener('click', () => doAction(nearAction));
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+// Test uchun 3 ta odam (aholi). Har biri uy atrofida aylanadi.
+function spawnNPCs() {
+  const spots = [[4, -4], [-10, 4], [14, 6]];
+  for (const [x, z] of spots) {
+    const actor = makeActor(x, z);
+    const npc = {
+      actor, mesh: actor.sprite,
+      home: new THREE.Vector2(x, z),
+      target: new THREE.Vector2(x, z),
+      wait: 0,
+      hasBed: false,
+      houseRef: null,
+      hungry: false,
+      weak: false,
+      weakTime: 0,
+      cool: 0,
+      dead: false,
+      nextMeal: Math.random() * DAY
+    };
+    assignBed(npc);
+    pickTarget(npc);
+    NPCS.push(npc);
+  }
+}
+
+function pickTarget(npc) {
+  const ang = Math.random() * Math.PI * 2;
+  const r = 3 + Math.random() * 8;
+  npc.target.set(npc.home.x + Math.cos(ang) * r, npc.home.y + Math.sin(ang) * r);
+}
+
+function updateNPC(npc, dt) {
+  if (npc.dead) return;
+
+  // Ovqat vaqti: har kunda bir marta
+  npc.nextMeal -= dt;
+  if (npc.nextMeal <= 0) {
+    npc.nextMeal += DAY;
+    if (state.food > 0) state.food--;
+    else npc.hungry = true;
+  }
+
+  // Holsizlik: ovqat yo'q yoki kravat yo'q
+  npc.weak = npc.hungry || !npc.hasBed;
+  npc.cool = Math.max(0, npc.cool - dt);
+  if (npc.weak) npc.weakTime += dt;
+  else npc.weakTime = 0;
+  if (npc.weakTime >= COMPLAINT_LIMIT) {
+    kill(npc);
+    return;
+  }
+  npc.actor.sprite.material.color.set(npc.weak ? 0xff9e9e : 0xffffff);
+
+  // Holsiz odam qahramonga yaqin bo'lsa, o'zi shikoyat qiladi
+  const pd = Math.hypot(npc.mesh.position.x - player.position.x, npc.mesh.position.z - player.position.z);
+  if (npc.weak && npc.cool <= 0 && pd < 3) {
+    npc.cool = 15;
+    raiseComplaint(npc);
+  }
+
+  // Harakat
+  const speed = npc.weak ? 0.8 : 1.5;
+  if (npc.wait > 0) {
+    npc.wait -= dt;
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
+
+  const p = npc.mesh.position;
+  const dx = npc.target.x - p.x, dz = npc.target.y - p.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.2) {
+    npc.wait = 1 + Math.random() * 2;
+    pickTarget(npc);
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
+
+  const oldX = p.x, oldZ = p.z;
+  const step = Math.min(speed * dt, dist);
+  const sx = p.x + dx / dist * step;
+  const sz = p.z + dz / dist * step;
+  if (!blocked(sx, p.z)) p.x = sx;
+  if (!blocked(p.x, sz)) p.z = sz;
+
+  const moved = p.x !== oldX || p.z !== oldZ;
+  if (!moved) pickTarget(npc); // devorga urilib qoldi
+  if (moved) applyFacing(npc.actor, dx * Math.cos(yaw) - dz * Math.sin(yaw));
+  tickAnim(npc.actor, dt, moved ? 'walk' : 'idle');
+}
+
+// Eshik va derazalarni silliq ochish/yopish
+function animateHinges(list, dt) {
+  const rate = 3; // radian/sekund
+  for (const it of list) {
+    const diff = it.target - it.angle;
+    const step = rate * dt;
+    if (Math.abs(diff) <= step) it.angle = it.target;
+    else it.angle += Math.sign(diff) * step;
+    it.pivot.rotation.y = it.angle;
+  }
+}
+
+const SPEED = 6;
+let eHeld = false;
+let fHeld = false;
+
+function update(dt) {
+  // Kamera yo'nalishi (oldinga va o'ngga), faqat gorizontal
+  const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+  let jx = joyVec.x, jy = joyVec.y;
+  if (keys['w'] || keys['arrowup']) jy += 1;
+  if (keys['s'] || keys['arrowdown']) jy -= 1;
+  if (keys['a'] || keys['arrowleft']) jx -= 1;
+  if (keys['d'] || keys['arrowright']) jx += 1;
+
+  const move = new THREE.Vector3()
+    .addScaledVector(forward, jy)
+    .addScaledVector(right, jx);
+
+  let playerState = 'idle';
+  if (move.lengthSq() > 0.0001) {
+    const strength = Math.min(move.length(), 1);
+    if (move.length() > 1) move.normalize();
+    const step = SPEED * dt;
+
+    // X va Z ni alohida tekshiramiz: devor bo'ylab sirpanib yurish mumkin
+    const px = player.position.x, pz = player.position.z;
+    const nx = px + move.x * step;
+    const nz = pz + move.z * step;
+    if (!blocked(nx, pz)) player.position.x = nx;
+    if (!blocked(player.position.x, nz)) player.position.z = nz;
+
+    applyFacing(playerActor, move.dot(right));
+    playerState = strength > 0.8 ? 'run' : 'walk';
+  }
+  tickAnim(playerActor, dt, playerState);
+
+  // Qabulchi (qotib turadi, faqat animatsiya)
+  if (receptionist) tickAnim(receptionist, dt, 'idle');
+
+  // Aholi (nusxa olamiz, chunki ro'yxat o'zgarishi mumkin)
+  for (const npc of [...NPCS]) updateNPC(npc, dt);
+
+  // Eshik va deraza animatsiyasi
+  animateHinges(DOORS, dt);
+  animateHinges(WINDOWS, dt);
+
+  // Yaqin eshik/deraza va tugma
+  nearest = findNearest();
+  if (nearest) {
+    const label = nearest.kind === 'door'
+      ? (nearest.open ? 'Eshikni yopish' : 'Eshikni ochish')
+      : (nearest.open ? 'Derazani yopish' : 'Derazani ochish');
+    interactBtn.textContent = label;
+    interactBtn.style.display = 'block';
+  } else {
+    interactBtn.style.display = 'none';
+  }
+
+  // Qabulchi yoki ombor yaqinida: pastki o'rta tugma
+  let kind = null, bestD = 3;
+  if (receptionist) {
+    const dr = Math.hypot(player.position.x - receptionist.sprite.position.x,
+                          player.position.z - receptionist.sprite.position.z);
+    if (dr < bestD) { bestD = dr; kind = 'reception'; }
+  }
+  const dc = Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z);
+  if (dc < bestD) { bestD = dc; kind = 'chest'; }
+  nearAction = kind;
+  if (kind) {
+    actionBtn.textContent = kind === 'reception' ? 'Shikoyatlarni eshitish' : 'Omborga ovqat qo\'shish (+5)';
+    actionBtn.style.display = 'block';
+  } else {
+    actionBtn.style.display = 'none';
+  }
+
+  // Klaviatura: E eshik/deraza uchun, F qabulchi/ombor uchun (kompyuter)
+  if (keys['e'] && !eHeld) toggle(nearest);
+  eHeld = !!keys['e'];
+  if (keys['f'] && !fHeld) doAction(nearAction);
+  fHeld = !!keys['f'];
+
+  // Holat paneli va xabar vaqti
+  hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length;
+  if (toastTimer > 0) {
+    toastTimer -= dt;
+    if (toastTimer <= 0) toast.style.display = 'none';
+  }
+
+  if (mode === 'third') {
+    player.visible = true;
+    const target = new THREE.Vector3(player.position.x, player.position.y + 1.1, player.position.z);
+    camera.position.set(
+      target.x + Math.sin(yaw) * Math.cos(pitch) * CAM_DIST,
+      target.y + Math.sin(pitch) * CAM_DIST,
+      target.z + Math.cos(yaw) * Math.cos(pitch) * CAM_DIST
+    );
+    camera.lookAt(target);
+  } else {
+    // Ko'z bilan: kamera qahramon boshida, qahramonning o'zi ko'rinmaydi
+    player.visible = false;
+    const eye = new THREE.Vector3(player.position.x, 1.6, player.position.z);
+    camera.position.copy(eye);
+    const look = new THREE.Vector3(
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
+    );
+    camera.lookAt(eye.clone().add(look));
+  }
+}
+
+let last = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  update(dt);
+  renderer.render(scene, camera);
+}
+
+// Ishga tushirish: avval rasmlar yuklanadi, keyin dunyo quriladi
+async function init() {
+  const textures = await Promise.all([
+    loadTex('brick.jpg'),
+    loadTex('door.png'),
+    loadTex('window.png'),
+    ...FRAME_NAMES.map(n => loadTex(n + '.png'))
+  ]);
+  brickTex = textures[0];
+  doorTex = textures[1];
+  windowTex = textures[2];
+  FRAME_NAMES.forEach((n, i) => {
+    frameTex[n] = textures[3 + i];
+    if (frameTex[n]) {
+      const f = frameTex[n].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      flipTex[n] = f;
+    }
+  });
+
+  // Qahramon kadrlari yuklangach, qayta qo'llaymiz
+  applyFrame(playerActor);
+
+  makeHouse(10, -10);
+  makeHouse(-15, 12);
+
+  // Qabulchi (sariq tusli) va ombor sandig'i
+  receptionist = makeActor(4, -9);
+  receptionist.sprite.material.color.set(0xffe082);
+  const chestMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.2, 0.8, 0.8),
+    new THREE.MeshLambertMaterial({ color: 0x8d6e63 })
+  );
+  chestMesh.position.set(CHEST_POS.x, 0.4, CHEST_POS.z);
+  scene.add(chestMesh);
+
+  spawnNPCs();
+  showMsg('Ovqat: 12 ta. Aholiga kravat va ovqat kerak.');
+  requestAnimationFrame(animate);
+}
+init();
