@@ -44,6 +44,10 @@ const yovTex = {};    // dushman (yovuz) kadrlari
 const yovFlip = {};   // dushman ko'zgu kadrlari
 const guardTex = {};  // qorovul kadrlari (idle, walk, look, alarm)
 const guardFlip = {}; // qorovul ko'zgu kadrlari
+const konTex = {};    // konchi kadrlari
+const konFlip = {};   // konchi ko'zgu kadrlari
+const otinTex = {};   // o'tinchi kadrlari
+const otinFlip = {};  // o'tinchi ko'zgu kadrlari
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
 
 // Animatsiya kadrlari
@@ -349,7 +353,7 @@ function makeActor(x, z) {
   sprite.scale.set(1.18, 1.8, 1);
   sprite.position.set(x, 0, z);
   scene.add(sprite);
-  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false, soldier: false, yovuz: false, guard: false };
+  const actor = { sprite, state: 'idle', t: 0, frame: 0, flip: false, farmer: false, soldier: false, yovuz: false, guard: false, konchi: false, otinchi: false };
   applyFrame(actor);
   return actor;
 }
@@ -357,7 +361,11 @@ function makeActor(x, z) {
 function applyFrame(a) {
   const list = ANIM[a.state];
   const name = list[a.frame % list.length];
-  const set = a.guard
+  const set = a.otinchi
+    ? (a.flip ? otinFlip : otinTex)
+    : a.konchi
+    ? (a.flip ? konFlip : konTex)
+    : a.guard
     ? guardTex
     : a.yovuz
     ? (a.flip ? yovFlip : yovTex)
@@ -366,7 +374,8 @@ function applyFrame(a) {
     : a.farmer
       ? (a.flip ? farmFlip : farmTex)
       : (a.flip ? flipTex : frameTex);
-  const tex = set[name] || null;
+  // Kadr bo'lmasa (masalan, konchida 'dig' yo'q), turish kadri ko'rsatiladi
+  const tex = set[name] || set.idle || null;
   a.sprite.material.map = tex;
   a.sprite.material.needsUpdate = true;
   if (tex && tex.image && tex.image.height) {
@@ -941,6 +950,8 @@ function cancelJob(npc) {
   if (was === 'tosh') addItem('kirka', 1);
   if (was === 'yogoch') addItem('bolta', 1);
   setFarmer(npc.actor, false);
+  setLook(npc.actor, 'konchi', false);
+  setLook(npc.actor, 'otinchi', false);
   setLook(npc.actor, 'soldier', false);
   setLook(npc.actor, 'guard', false);
   npcMenu.style.display = 'none';
@@ -1632,8 +1643,9 @@ function giveTool(npc, type) {
   }
   npc.job = type;
   npc.gather = null;
+  setLook(npc.actor, type === 'tosh' ? 'konchi' : 'otinchi', true);
   npcMenu.style.display = 'none';
-  showMsg(type === 'tosh' ? 'Aholi konchi bo\'ldi.' : 'Aholi duradgor bo\'ldi (daraxt kesadi).');
+  showMsg(type === 'tosh' ? 'Aholi konchi bo\'ldi.' : 'Aholi o\'tinchi bo\'ldi (daraxt kesadi).');
 }
 
 function gatherUpdate(npc, dt) {
@@ -1692,6 +1704,8 @@ function gatherUpdate(npc, dt) {
   }
   if (g.phase === 'work') {
     tickAnim(npc.actor, dt, 'dig');
+    // Ishlayotganda toshga (yoki daraxtga) qarab turadi
+    applyFacing(npc.actor, (nd.x - npc.mesh.position.x) * Math.cos(yaw) - (nd.z - npc.mesh.position.z) * Math.sin(yaw));
     g.t += dt;
     if (g.t >= 3) {
       nd.left -= 1;
@@ -2274,6 +2288,31 @@ async function init() {
       f.offset.x = 1;
       f.needsUpdate = true;
       farmFlip[n] = f;
+    }
+  });
+
+  const KON_ALL = FRAME_NAMES.concat(DIG_NAMES);
+  const konLoaded = await Promise.all(KON_ALL.map(n => loadTex('konchi_' + n + '.png')));
+  KON_ALL.forEach((n, i) => {
+    konTex[n] = konLoaded[i];
+    if (konLoaded[i]) {
+      const f = konLoaded[i].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      konFlip[n] = f;
+    }
+  });
+
+  const otinLoaded = await Promise.all(FRAME_NAMES.map(n => loadTex('otinchi_' + n + '.png')));
+  FRAME_NAMES.forEach((n, i) => {
+    otinTex[n] = otinLoaded[i];
+    if (otinLoaded[i]) {
+      const f = otinLoaded[i].clone();
+      f.repeat.x = -1;
+      f.offset.x = 1;
+      f.needsUpdate = true;
+      otinFlip[n] = f;
     }
   });
 
