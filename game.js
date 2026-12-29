@@ -618,7 +618,7 @@ document.body.appendChild(interactBtn);
 
 // Qabulchi va ombor tugmasi: pastda, o'rtada
 const actionBtn = document.createElement('button');
-actionBtn.style.cssText = 'position:fixed;bottom:40px;left:50%;transform:translateX(-50%);padding:12px 18px;' +
+actionBtn.style.cssText = 'position:fixed;bottom:84px;left:50%;transform:translateX(-50%);padding:12px 18px;' +
   'font-size:16px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:10px;display:none;';
 document.body.appendChild(actionBtn);
 
@@ -716,7 +716,7 @@ function startCraft(key) {
 
 // ===== Inventar: pastda 4 katak doim, "Inventar" bosilsa 16 katak =====
 const hotbar = document.createElement('div');
-hotbar.style.cssText = 'position:fixed;bottom:100px;left:50%;transform:translateX(-50%);display:flex;gap:6px;';
+hotbar.style.cssText = 'position:fixed;bottom:8px;left:50%;transform:translateX(-50%);display:flex;gap:6px;';
 document.body.appendChild(hotbar);
 const hotSlots = [];
 for (let i = 0; i < 4; i++) {
