@@ -790,9 +790,18 @@ invBtn.addEventListener('click', () => {
 // ===== Kravatni qo'lga olish va uy ichiga qo'yish =====
 function pickFromSlot(i) {
   const s = state.slots[i];
-  if (s && s.type === 'kravat') {
+  if (!s) return;
+  if (s.type === 'kravat') {
     state.held = 'kravat';
     showMsg('Kravat qo\'lingizda. Uy ichida "Qo\'yish" tugmasini bosing.');
+  } else if (s.type === 'ketmon') {
+    if (state.held === 'ketmon') {
+      state.held = null;
+      showMsg('Ketmon qo\'yildi.');
+    } else {
+      state.held = 'ketmon';
+      showMsg('Ketmon qo\'lingizda. Qazish uchun yer oldida "Qazish" tugmasini bosing.');
+    }
   }
 }
 
@@ -930,7 +939,7 @@ function canDigAt(cx, cz) {
   if (cz === RIVER.z && cx >= RIVER.x0 && cx <= RIVER.x1) return false;
   if (houseAt(cx, cz)) return false;
   if (Math.abs(cx) < PH.half && Math.abs(cz) < PH.half) return false;   // qahramon uyi ichida emas
-  return countItem('ketmon') > 0;
+  return state.held === 'ketmon' && countItem('ketmon') > 0;
 }
 
 function finishDig(cx, cz) {
@@ -947,7 +956,7 @@ function finishDig(cx, cz) {
 function startDig() {
   const cx = Math.round(player.position.x), cz = Math.round(player.position.z);
   if (!canDigAt(cx, cz)) {
-    showMsg(countItem('ketmon') > 0 ? 'Bu yerda qazib bo\'lmaydi.' : 'Qazish uchun ketmon kerak.');
+    showMsg(state.held === 'ketmon' ? 'Bu yerda qazib bo\'lmaydi.' : 'Avval ketmonni qo\'lingizga oling.');
     return;
   }
   state.dig = { cx, cz, t: 0 };
@@ -967,6 +976,158 @@ function updateDig(dt) {
   if (d.t >= 3) {
     state.dig = null;
     finishDig(d.cx, d.cz);
+  }
+}
+
+// ===== Dehqonchilik: tomorqa, bug'doy, hosil =====
+const GROW_TIME = 600;          // bug'doy pishishi (sekund) = 2 kun
+const fieldState = new Map();   // "x,z" -> { s: 'chopilgan'|'ekilgan'|'pishgan', grow }
+const fieldMeshes = new Map();  // "x,z" -> mesh
+
+function setFieldVisual(k) {
+  const f = fieldState.get(k);
+  const colors = { chopilgan: 0x8d6e63, ekilgan: 0x9ccc65, pishgan: 0xf9a825 };
+  if (!fieldMeshes.has(k)) {
+    const [x, z] = k.split(',').map(Number);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0x8d6e63 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.035, z);
+    scene.add(m);
+    fieldMeshes.set(k, m);
+  }
+  fieldMeshes.get(k).material.color.set(colors[f.s]);
+}
+
+// Tomorqa kvadrati: suv yoki asosiy ariq yonida, suv o'zida emas
+function isFieldCell(x, z) {
+  const k = cellKey(x, z);
+  if (waterSet.has(k)) return false;
+  if (z === RIVER.z && x >= RIVER.x0 && x <= RIVER.x1) return false;
+  if (houseAt(x, z)) return false;
+  if (Math.abs(x) < PH.half && Math.abs(z) < PH.half) return false;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, nz = z + dz;
+    if (waterSet.has(cellKey(nx, nz))) return true;
+    if (nz === RIVER.z && nx >= RIVER.x0 && nx <= RIVER.x1) return true;
+  }
+  return false;
+}
+
+function allFieldCells() {
+  const seen = new Set();
+  const out = [];
+  const consider = (x, z) => {
+    const k = cellKey(x, z);
+    if (seen.has(k)) return;
+    seen.add(k);
+    if (isFieldCell(x, z)) out.push({ x, z });
+  };
+  for (let x = RIVER.x0; x <= RIVER.x1; x++) {
+    consider(x, RIVER.z - 1);
+    consider(x, RIVER.z + 1);
+  }
+  for (const k of waterSet) {
+    const [x, z] = k.split(',').map(Number);
+    consider(x + 1, z); consider(x - 1, z); consider(x, z + 1); consider(x, z - 1);
+  }
+  return out;
+}
+
+// Bug'doy o'sishi
+function updateFields(dt) {
+  for (const [k, f] of fieldState) {
+    if (f.s === 'ekilgan') {
+      f.grow += dt;
+      if (f.grow >= GROW_TIME) {
+        f.s = 'pishgan';
+        setFieldVisual(k);
+      }
+    }
+  }
+}
+
+// Dehqonni nishonga olib boradi. Yetganida true qaytaradi.
+function moveToward(npc, tx, tz, dt) {
+  const p = npc.mesh.position;
+  const dx = tx - p.x, dz = tz - p.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.3) return true;
+  const step = Math.min(1.5 * dt, dist);
+  const sx = p.x + dx / dist * step;
+  const sz = p.z + dz / dist * step;
+  if (!blocked(sx, p.z)) p.x = sx;
+  if (!blocked(p.x, sz)) p.z = sz;
+  applyFacing(npc.actor, dx);
+  tickAnim(npc.actor, dt, 'walk');
+  return false;
+}
+
+// Dehqonning ish tartibi: maydon tanlash, borish, ishlash
+function farmerUpdate(npc, dt) {
+  if (!npc.farm) npc.farm = { phase: 'seek', tx: 0, tz: 0, kind: null, t: 0 };
+  const f = npc.farm;
+
+  if (f.phase === 'seek') {
+    // Boshqa dehqonlar band qilgan maydonlar
+    const busy = new Set();
+    for (const o of NPCS) {
+      if (o !== npc && o.farm && o.farm.phase !== 'seek') busy.add(cellKey(o.farm.tx, o.farm.tz));
+    }
+    // Avval pishgan bug'doy, keyin ishlanmagan yoki ekilmagan maydon
+    let best = null, bestD = 1e9, bestKind = null;
+    for (const c of allFieldCells()) {
+      const k = cellKey(c.x, c.z);
+      if (busy.has(k)) continue;
+      const st = fieldState.get(k);
+      let kind = null;
+      if (st && st.s === 'pishgan') kind = 'harvest';
+      else if (!st || st.s === 'chopilgan') kind = st ? 'plant' : 'plow';
+      if (!kind) continue;
+      const d = Math.hypot(c.x - npc.mesh.position.x, c.z - npc.mesh.position.z) - (kind === 'harvest' ? 1000 : 0);
+      if (d < bestD) { bestD = d; best = c; bestKind = kind; }
+    }
+    if (!best) {
+      tickAnim(npc.actor, dt, 'idle');
+      return;
+    }
+    f.tx = best.x; f.tz = best.z; f.kind = bestKind; f.phase = 'goto'; f.t = 0;
+    return;
+  }
+
+  if (f.phase === 'goto') {
+    f.t += dt;
+    if (f.t > 40) { f.phase = 'seek'; return; }   // yo'l topilmasa, boshqa maydon
+    if (moveToward(npc, f.tx, f.tz, dt)) { f.phase = 'work'; f.t = 0; }
+    return;
+  }
+
+  if (f.phase === 'work') {
+    f.t += dt;
+    const k = cellKey(f.tx, f.tz);
+    if (f.kind === 'plow') {
+      tickAnim(npc.actor, dt, 'dig');
+      if (f.t >= 2) {
+        fieldState.set(k, { s: 'chopilgan', grow: 0 });
+        setFieldVisual(k);
+        f.phase = 'seek';
+      }
+    } else if (f.kind === 'plant') {
+      tickAnim(npc.actor, dt, 'idle');
+      if (f.t >= 1) {
+        fieldState.set(k, { s: 'ekilgan', grow: 0 });
+        setFieldVisual(k);
+        f.phase = 'seek';
+      }
+    } else if (f.kind === 'harvest') {
+      tickAnim(npc.actor, dt, 'dig');
+      if (f.t >= 2) {
+        fieldState.set(k, { s: 'chopilgan', grow: 0 });
+        setFieldVisual(k);
+        state.food += 5;
+        showMsg('Dehqon bug\'doy yig\'di: +5 ovqat ombor ga tushdi.');
+        f.phase = 'seek';
+      }
+    }
   }
 }
 
@@ -1147,6 +1308,10 @@ function updateNPC(npc, dt) {
   }
 
   // Harakat
+  if (npc.job === 'dehqon') {
+    farmerUpdate(npc, dt);
+    return;
+  }
   const speed = npc.weak ? 0.8 : 1.5;
   if (npc.wait > 0) {
     npc.wait -= dt;
@@ -1315,6 +1480,7 @@ function update(dt) {
   }
 
   updateDig(dt);
+  updateFields(dt);
 
   // Holat paneli va xabar vaqti
   hud.textContent = 'Ovqat: ' + state.food + '   Yog\'och: ' + countItem('wood') + '   Tosh: ' + countItem('stone') +
