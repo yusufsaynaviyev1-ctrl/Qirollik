@@ -901,7 +901,7 @@ function update(dt) {
   } else {
     // Ko'z bilan: kamera qahramon boshida, qahramonning o'zi ko'rinmaydi
     player.visible = false;
-    const eye = new THREE.Vector3(player.position.x, 1.6, player.position.z);
+    const eye = new THREE.Vector3(player.position.x, player.position.y + 1.6, player.position.z);
     camera.position.copy(eye);
     const look = new THREE.Vector3(
       -Math.sin(yaw) * Math.cos(pitch),
