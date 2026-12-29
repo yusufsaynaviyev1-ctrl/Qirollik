@@ -195,7 +195,7 @@ function loadScript(url) {
 
 async function loadBedModel() {
   try {
-    await loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/loaders/GLTFLoader.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js');
     const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().load('bed.glb', res, undefined, rej));
     return gltf.scene;
   } catch (e) {
