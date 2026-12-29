@@ -1,6 +1,6 @@
 // Offlayn ishlash uchun: fayllarni telefonga saqlaydi.
 // Yangilanganda CACHE raqamini o'zgartiring (v5, v6, ...), shunda telefon yangi fayllarni oladi.
-const CACHE = 'qirolik-v14';
+const CACHE = 'qirolik-v15';
 const FILES = [
   './',
   './index.html',
@@ -67,7 +67,12 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  // Har bir faylni alohida keshlaydi: biri topilmasa ham qolganlari saqlanadi
+  e.waitUntil(
+    caches.open(CACHE).then(c =>
+      Promise.all(FILES.map(url => c.add(url).catch(() => null)))
+    )
+  );
   self.skipWaiting();
 });
 
