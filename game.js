@@ -54,7 +54,9 @@ const ANIM = {
 };
 const DIG_NAMES = ['dig1', 'dig2', 'dig3', 'dig4'];   // dehqon chopish kadrlari
 ANIM.dig = DIG_NAMES;
-const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1, dig: 0.25 };
+const FRAME_TIME = { idle: 0.5, walk: 0.15, run: 0.1, dig: 0.25, fight: 0.2 };
+const FIGHT_NAMES = ['fight1', 'fight2', 'fight3', 'fight4'];
+ANIM.fight = FIGHT_NAMES;
 
 const WALL_H = 4;
 const WALL_T = 0.3;
@@ -364,8 +366,13 @@ function applyFrame(a) {
     : a.farmer
       ? (a.flip ? farmFlip : farmTex)
       : (a.flip ? flipTex : frameTex);
-  a.sprite.material.map = set[name] || null;
+  const tex = set[name] || null;
+  a.sprite.material.map = tex;
   a.sprite.material.needsUpdate = true;
+  if (tex && tex.image && tex.image.height) {
+    // Kadr o'lchami o'zgaruvchan: balandlik o'zgarmaydi, kenglik kadrga moslanadi
+    a.sprite.scale.set(1.8 * tex.image.width / tex.image.height, 1.8, 1);
+  }
 }
 
 function setLook(a, key, on) {
@@ -1275,6 +1282,7 @@ function giveWeapon(npc) {
   }
   npc.job = 'askar';
   setLook(npc.actor, 'soldier', true);
+  npc.home.set(npc.mesh.position.x, npc.mesh.position.z);   // askar shu joyda posbon bo'lib turadi
   npc.hp = 20;
   npc.cd = 0;
   npcMenu.style.display = 'none';
@@ -1372,7 +1380,7 @@ function updateCombat(dt) {
       e.z += dz / d0 * step;
       tickAnim(e.actor, dt, 'walk');
     } else {
-      tickAnim(e.actor, dt, 'idle');
+      tickAnim(e.actor, dt, 'fight');
       if (target && e.cd <= 0) {
         e.cd = 1;
         if (target.kind === 'player') {
@@ -1397,11 +1405,13 @@ function updateCombat(dt) {
       if (d < bd) { bd = d; et = e; }
     }
     if (!et) {
-      followPath(n, n.home.x, n.home.y, dt);
+      const hd = Math.hypot(n.home.x - n.mesh.position.x, n.home.y - n.mesh.position.z);
+      if (hd < 0.5) tickAnim(n.actor, dt, 'idle');
+      else followPath(n, n.home.x, n.home.y, dt);
     } else if (bd > 1.2 || !hasLine(n.mesh.position.x, n.mesh.position.z, et.x, et.z)) {
       followPath(n, et.x, et.z, dt);
     } else {
-      tickAnim(n.actor, dt, 'idle');
+      tickAnim(n.actor, dt, 'fight');
       if (n.cd <= 0) {
         n.cd = 1;
         et.hp -= 5;
@@ -1986,6 +1996,19 @@ async function init() {
   const guardNames = ['idle', 'walk', 'look', 'alarm'];
   const guardLoaded = await Promise.all(guardNames.map(n => loadTex('qorovul_' + n + '.png')));
   guardNames.forEach((n, i) => { guardTex[n] = guardLoaded[i]; });
+
+  const askFight = await Promise.all(FIGHT_NAMES.map(n => loadTex('askar_' + n + '.png')));
+  const yovFight = await Promise.all(FIGHT_NAMES.map(n => loadTex('yovuz_' + n + '.png')));
+  FIGHT_NAMES.forEach((n, i) => {
+    soldTex[n] = askFight[i];
+    yovTex[n] = yovFight[i];
+    if (askFight[i]) {
+      const f = askFight[i].clone(); f.repeat.x = -1; f.offset.x = 1; f.needsUpdate = true; soldFlip[n] = f;
+    }
+    if (yovFight[i]) {
+      const f = yovFight[i].clone(); f.repeat.x = -1; f.offset.x = 1; f.needsUpdate = true; yovFlip[n] = f;
+    }
+  });
 
   bedModel = await loadBedModel();
   wallModel = await loadNamedModel('wall.glb');
