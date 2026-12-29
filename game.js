@@ -32,6 +32,7 @@ function loadTex(url) {
   });
 }
 let brickTex = null, doorTex = null, windowTex = null;
+let bedTopTex = null, bedSideTex = null;
 const frameTex = {};
 const flipTex = {};   // ko'zgu (chapga qaragan) kadrlar
 const FRAME_NAMES = ['idle', 'walk1', 'walk2', 'walk3', 'walk4', 'run1', 'run2', 'run3', 'run4'];
@@ -156,6 +157,24 @@ function makeWindow(group, axis, fixed, center, width) {
   });
 }
 
+// Kravat: tepadan rasm polga yotqiziladi, yon rasm vertikal panel bo'ladi
+function makeBed(group, x, z) {
+  const bed = new THREE.Group();
+  const topMat = new THREE.MeshLambertMaterial({ map: bedTopTex || null, color: 0xffffff, transparent: true, alphaTest: 0.3 });
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.0), topMat);
+  top.rotation.x = -Math.PI / 2;
+  top.position.y = 0.45;
+  bed.add(top);
+  const sideMat = new THREE.MeshLambertMaterial({ map: bedSideTex || null, color: 0xffffff, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+  const side = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.94), sideMat);
+  side.rotation.y = Math.PI / 2;
+  side.position.set(-0.5, 0.47, 0);
+  bed.add(side);
+  bed.position.set(x, 0, z);
+  group.add(bed);
+  return { top: topMat, side: sideMat };
+}
+
 // Uy: 4 devor, 1 eshik, 3 deraza, pol va tom. Uyda 4 ta kravat bor.
 function makeHouse(hx, hz) {
   const g = new THREE.Group();
@@ -197,8 +216,11 @@ function makeHouse(hx, hz) {
   roof.rotation.y = Math.PI / 4;
   g.add(roof);
 
+  const bedSpots = [[-1.4, -1.6], [1.4, -1.6], [-1.4, 1.6], [1.4, 1.6]];
+  const bedObjs = bedSpots.map(([bx, bz]) => makeBed(g, hx + bx, hz + bz));
+
   scene.add(g);
-  HOUSES.push({ x: hx, z: hz, beds: 4, bedsUsed: 0 });
+  HOUSES.push({ x: hx, z: hz, beds: 4, bedsUsed: 0, bedObjs });
 }
 
 // Odam (sprite): har doim kameraga qaraydi, kadrlari harakatga qarab almashadi
@@ -678,6 +700,15 @@ function update(dt) {
   if (keys['f'] && !fHeld) doAction(nearAction);
   fHeld = !!keys['f'];
 
+  // Kravatlar: band bo'lsa oddiy, bo'sh bo'lsa ko'kish
+  for (const h of HOUSES) {
+    h.bedObjs.forEach((b, i) => {
+      const c = i < h.bedsUsed ? 0xffffff : 0x9ecfff;
+      b.top.color.set(c);
+      b.side.color.set(c);
+    });
+  }
+
   // Holat paneli va xabar vaqti
   hud.textContent = 'Ovqat: ' + state.food + '   Aholi: ' + NPCS.length;
   if (toastTimer > 0) {
@@ -741,6 +772,9 @@ async function init() {
 
   // Qahramon kadrlari yuklangach, qayta qo'llaymiz
   applyFrame(playerActor);
+
+  bedTopTex = await loadTex('bed_top.png');
+  bedSideTex = await loadTex('bed_side.png');
 
   makeHouse(10, -10);
   makeHouse(-15, 12);
