@@ -462,11 +462,12 @@ function applyFacing(actor, screenX) {
 }
 
 // ===== Qahramonning 2 qavatli uyi (markazda) =====
-const PH = { half: 5, H1: 3.5, H2: 7 };
+const PH = { half: ZERO_START ? -1 : 5, H1: 3.5, H2: 7 };
 const STAIRS = { x0: 1.5, x1: 3.7, z0: 2.0, z1: 4.0, rise: 3.5 };
 let playerFloor = 0;   // 0 = pastki qavat, 1 = yuqori qavat
 
 function inStairs(x, z) {
+  if (ZERO_START) return false;   // eski uy yo'q, demak uning zinasi ham yo'q
   return x > STAIRS.x0 && x < STAIRS.x1 && z > STAIRS.z0 && z < STAIRS.z1;
 }
 
@@ -515,7 +516,8 @@ function setDoor(d, open) {
 
 function shelter(npc, dt) {
   const p = npc.mesh.position;
-  const h = npc.houseRef || HOUSES.slice().sort((a, b) => dist2(p.x, p.z, a.x, a.z) - dist2(p.x, p.z, b.x, b.z))[0];
+  const h = npc.houseRef || HOUSES.slice().sort((a, b) => dist2(p.x, p.z, a.x, a.z) - dist2(p.x, p.z, b.x, b.z))[0]
+    || { x: npc.home.x, z: npc.home.y };   // uy yo'q bo'lsa, o'z kravati yoniga
   const i = NPCS.indexOf(npc);
   const tx = h.x + (i % 3 - 1) * 0.7, tz = h.z - 0.2 - (i % 2) * 0.6;
   npc.run = true;
@@ -525,7 +527,7 @@ function shelter(npc, dt) {
 
 let wasAlarm = false;
 function updateShelter() {
-  const alarm = enemies.length > 0;
+  const alarm = enemies.some(e => !e.rival);
   const inside = (o, h) => Math.abs(o.x - h.x) < 2.6 && Math.abs(o.z - h.z) < 2.6;
   for (const h of HOUSES) {
     const d = DOORS.find(q => q.x === h.x && q.z === h.z + 3);
@@ -1324,9 +1326,30 @@ function updateDig(dt) {
   d.t += dt;
   if (d.t >= 3) {
     state.dig = null;
-    if (d.till) finishTill(d.cx, d.cz);
+    if (d.fill) finishFill(d.cx, d.cz);
+    else if (d.till) finishTill(d.cx, d.cz);
     else finishDig(d.cx, d.cz);
   }
+}
+
+// Qazilgan kvadratni qayta ko'mish (ketmon qo'lda)
+function fillable(cx, cz) {
+  return dugCells.has(cellKey(cx, cz)) && state.held === 'ketmon' && countItem('ketmon') > 0;
+}
+
+function startFill() {
+  const cx = Math.round(player.position.x), cz = Math.round(player.position.z);
+  if (!fillable(cx, cz)) return;
+  state.dig = { cx, cz, t: 0, fill: true };
+  showMsg('Ko\'milmoqda... (3 soniya)');
+}
+
+function finishFill(cx, cz) {
+  const k = cellKey(cx, cz);
+  scene.remove(dugCells.get(k));
+  dugCells.delete(k);
+  recomputeWater();   // ortidagi kanallardan suv ketadi
+  showMsg('Ariq ko\'mildi.');
 }
 
 // Yer chopish: tomorqa uchun (suv yonidagi kvadrat)
@@ -2530,6 +2553,8 @@ function doAction(kind) {
     if (nearNpc) openNpcMenu(nearNpc);
   } else if (kind === 'dig') {
     startDig();
+  } else if (kind === 'fill') {
+    startFill();
   } else if (kind === 'strike') {
     strikeEnemy();
   } else if (kind === 'chest') {
@@ -2621,7 +2646,8 @@ function updateNPC(npc, dt) {
   }
 
   // Xavf paytida askarlardan boshqa hamma uyiga berkinadi
-  if (enemies.length && npc.job !== 'askar') {
+  // Uzoqda, o'z joyida turgan raqib xavf hisoblanmaydi
+  if (npc.job !== 'askar' && enemies.some(e => !e.rival || dist2(e.x, e.z, npc.mesh.position.x, npc.mesh.position.z) < 20)) {
     shelter(npc, dt);
     return;
   }
@@ -2793,6 +2819,7 @@ function update(dt) {
   if (state.held === 'kravat' && playerFloor === 0) kind = 'place';
   if (!kind && playerFloor === 0 && tillable(Math.round(player.position.x), Math.round(player.position.z))) kind = 'till';
   if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
+  if (!kind && playerFloor === 0 && fillable(Math.round(player.position.x), Math.round(player.position.z))) kind = 'fill';
   if (!kind && Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z) < 2.5 && playerFloor === 0) kind = 'chest';
   if (nearNewcomer) kind = 'newcomer';
   if (!state.dead && enemies.some(e => dist2(player.position.x, player.position.z, e.x, e.z) < 2.5)) kind = 'strike';
@@ -2805,7 +2832,7 @@ function update(dt) {
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'table' ? 'Craft' : kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Ariq tortish' : kind === 'till' ? 'Yer chopish' : kind === 'chop' ? 'Chopish' : kind === 'mine' ? 'Qazib olish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Ariq tortish' : kind === 'fill' ? 'Ko\'mish' : kind === 'till' ? 'Yer chopish' : kind === 'chop' ? 'Chopish' : kind === 'mine' ? 'Qazib olish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -3537,8 +3564,11 @@ function loadWorld(d) {
   const h = d.hero;
   if (h) {
     state.hp = h.hp; state.dead = h.dead; state.deadTimer = h.deadTimer; state.held = h.held;
-    playerFloor = h.floor;
-    player.position.y = h.floor * STAIRS.rise;
+    // Eski uy yo'q bo'lsa, faqat o'zingiz qurgan tom yoki zinada balandda qolasiz
+    const x = player.position.x, z = player.position.z;
+    const up = h.floor && (!ZERO_START || builtAt('tom', x, z) || builtAt('zina', x, z)) ? 1 : 0;
+    playerFloor = up;
+    player.position.y = up * STAIRS.rise;
     player.visible = !h.dead;
   }
   (d.doorHp || []).forEach((v, i) => { if (DOORS[i] && v != null) DOORS[i].hp = v; });
