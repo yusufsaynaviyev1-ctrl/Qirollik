@@ -1512,6 +1512,7 @@ function spawnEnemy() {
 }
 
 function removeEnemy(e) {
+  if (e.boss && !e.fleeing) bossKilled(e);
   scene.remove(e.actor.sprite);
   const i = enemies.indexOf(e);
   if (i >= 0) enemies.splice(i, 1);
@@ -1671,6 +1672,7 @@ function updateCombat(dt) {
 
   // Yovuzlar: eng yaqin qahramon, askar yoki aholiga yuradi va uradi
   for (const e of [...enemies]) {
+    if (e.rival) continue;
     e.cd = Math.max(0, (e.cd || 0) - dt);
     let target = null, bd = 20;
     if (!state.dead) {
@@ -1711,6 +1713,7 @@ function updateCombat(dt) {
     n.cd = Math.max(0, (n.cd || 0) - dt);
     let et = null, bd = 25;
     for (const e of enemies) {
+      if (e.rival) continue;   // askarlar raqib qo'shinini ruxsatsiz quvmaydi
       const d = dist2(n.mesh.position.x, n.mesh.position.z, e.x, e.z);
       if (d < bd) { bd = d; et = e; }
     }
@@ -2149,6 +2152,135 @@ function updateWork(dt) {
   }
 }
 
+// ===== Raqib qirollik: boss va 3 ta sherigi =====
+const RIVAL_POS = { x: 60, z: -60 };     // sizdan uzoqda, shimoli-sharqda
+const RIVAL_RESPAWN = 120;               // boss 2 daqiqada o'z uyida tiriladi
+const BOSS_HP = 60, BOSS_DMG = 6;        // sizning jon 50, zarba 5 dan biroz ko'p va 1 ta ko'proq
+const FOLLOW_HP = 30, FOLLOW_DMG = 4;
+const rival = { boss: null, respawn: 0 };
+
+function makeRivalUnit(x, z, isBoss) {
+  const actor = makeActor(x, z);
+  actor.yovuz = true;
+  actor.sprite.material.color.set(isBoss ? 0xd1b3ff : 0xc8e6ff);   // raqib tusi
+  applyFrame(actor);
+  const u = {
+    actor, x, z, rival: true, boss: isBoss, fleeing: false, fleeT: 0,
+    hp: isBoss ? BOSS_HP : FOLLOW_HP, cd: 0, path: [], pathT: 0, warned: true
+  };
+  enemies.push(u);
+  return u;
+}
+
+function spawnRivalGroup() {
+  rival.boss = makeRivalUnit(RIVAL_POS.x, RIVAL_POS.z, true);
+  rival.boss.followers = [];          // boshida hech qanday askar yo'q
+  rival.boss.hadFollowers = false;
+  rival.people = 0;                   // boss qabul qilgan odamlar
+  rival.nextAt = gameTime + NEWCOMER_INTERVAL;
+  showMsg('Raqib qirollikda boss tirildi.');
+}
+
+// Boss yangi odam oladi, har 2 odamdan 1 ta askar tayyorlaydi
+function rivalGrow() {
+  const boss = rival.boss;
+  if (gameTime < rival.nextAt) return;
+  rival.nextAt += NEWCOMER_INTERVAL;
+  rival.people += 1;
+  if (rival.people >= 2) {
+    rival.people -= 2;
+    const f = makeRivalUnit(boss.x + 1.5, boss.z + 2, false);
+    f.leader = boss;
+    boss.followers.push(f);
+    boss.hadFollowers = true;
+    showMsg('Raqib yangi askar tayyorladi.');
+  }
+}
+
+// Boss o'lsa: sheriklari qochadi, 2 daqiqadan keyin boss qayta tiriladi
+function bossKilled(boss) {
+  rival.boss = null;
+  rival.respawn = RIVAL_RESPAWN;
+  for (const f of enemies) if (f.leader === boss) f.fleeing = true;
+  showMsg('Raqib bossi yengildi! Sheriklari qochdi.');
+}
+
+function fleeAway(u, dt, speed) {
+  const dx = u.x - player.position.x, dz = u.z - player.position.z;
+  const d = Math.hypot(dx, dz) || 1;
+  u.x += dx / d * speed * dt;
+  u.z += dz / d * speed * dt;
+  u.actor.sprite.position.set(u.x, 0, u.z);
+  tickAnim(u.actor, dt, 'run');
+}
+
+function updateRival(dt) {
+  // Tirilish
+  if (!rival.boss) {
+    rival.respawn -= dt;
+    if (rival.respawn <= 0) spawnRivalGroup();
+    return;
+  }
+  const boss = rival.boss;
+  rivalGrow();
+  const alive = boss.followers.filter(f => enemies.includes(f) && !f.fleeing);
+
+  // Askarlari bo'lgan, lekin hammasi o'lgan boss qochadi
+  if (!alive.length && boss.hadFollowers && !boss.fleeing) boss.fleeing = true;
+  if (boss.fleeing) {
+    boss.fleeT += dt;
+    fleeAway(boss, dt, 2.2);
+    if (boss.fleeT > 40) {
+      rival.boss = null;
+      rival.respawn = RIVAL_RESPAWN;
+      boss.fleeing = true;     // kelgan joyidan chiqib ketdi: bossKilled chaqirilmaydi
+      removeEnemy(boss);
+    }
+    return;
+  }
+
+  // Sheriklar qochayotgan bo'lsa, ular 20 soniyadan keyin yo'qoladi
+  for (const f of [...boss.followers]) {
+    if (f.fleeing) {
+      f.fleeT += dt;
+      fleeAway(f, dt, 2.4);
+      if (f.fleeT > 20) removeEnemy(f);
+    }
+  }
+
+  // Hujum: faqat 3 ta sherik tirik bo'lganda
+  const ready = alive.length >= 3;
+  for (const u of [boss, ...alive]) {
+    u.cd = Math.max(0, (u.cd || 0) - dt);
+    if (!ready) { tickAnim(u.actor, dt, 'idle'); continue; }
+    let target = null, bd = 20;
+    if (!state.dead) {
+      const d = dist2(player.position.x, player.position.z, u.x, u.z);
+      if (d < bd) { bd = d; target = { kind: 'player' }; }
+    }
+    for (const n of NPCS) {
+      if (n.dead) continue;
+      const d = dist2(n.mesh.position.x, n.mesh.position.z, u.x, u.z);
+      if (d < bd) { bd = d; target = { kind: 'npc', n }; }
+    }
+    if (!target) { tickAnim(u.actor, dt, 'idle'); continue; }
+    const tx = target.kind === 'player' ? player.position.x : target.n.mesh.position.x;
+    const tz = target.kind === 'player' ? player.position.z : target.n.mesh.position.z;
+    if (bd > 1.2) {
+      enemyMove(u, tx, tz, dt, u.boss ? 2.2 : 1.6, 'run');
+    } else {
+      tickAnim(u.actor, dt, 'fight');
+      if (u.cd <= 0) {
+        u.cd = 2;
+        const dmg = u.boss ? BOSS_DMG : FOLLOW_DMG;
+        if (target.kind === 'player') state.hp -= dmg;
+        else damageNpc(target.n, dmg);
+      }
+    }
+    u.actor.sprite.position.set(u.x, 0, u.z);
+  }
+}
+
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
   const g = new THREE.Group();
@@ -2558,6 +2690,7 @@ function update(dt) {
   updateShelter();
   updateDig(dt);
   updateWork(dt);
+  updateRival(dt);
   updateFields(dt);
   updateEnemies(dt);
   updateCombat(dt);
@@ -2985,15 +3118,13 @@ function spot(kind) {
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
   const px = player.position.x + fx * 2, pz = player.position.z + fz * 2;
   const axis = Math.abs(fx) > Math.abs(fz) ? 'z' : 'x';
-  const odd = v => 2 * Math.floor(v / 2) + 1, even = v => 2 * Math.round(v / 2);
-  if (kind === 'tom') return { x: even(px), z: even(pz), axis: 'x' };
+  const snap = v => Math.round(v * 2) / 2;   // 0.5 kvadrat aniqligida erkin joylashuv
   if (kind === 'zina') {
     const dir = axis === 'z' ? (fx > 0 ? 'x+' : 'x-') : (fz > 0 ? 'z+' : 'z-');   // yuzingiz tomonga ko'tariladi
-    return { x: even(px), z: even(pz), axis: dir };
+    return { x: snap(px), z: snap(pz), axis: dir };
   }
-  if (kind === 'stol') return { x: Math.round(px), z: Math.round(pz), axis: 'x' };
-  if (kind === 'minora') return { x: odd(px), z: odd(pz), axis };
-  return axis === 'x' ? { x: even(px), z: odd(pz), axis } : { x: odd(px), z: even(pz), axis };
+  if (kind === 'tom' || kind === 'stol') return { x: snap(px), z: snap(pz), axis: 'x' };
+  return { x: snap(px), z: snap(pz), axis };
 }
 
 function build(kind) {
