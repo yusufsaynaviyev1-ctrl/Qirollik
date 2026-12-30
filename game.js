@@ -1375,7 +1375,7 @@ function finishTill(cx, cz) {
 }
 
 // ===== Dehqonchilik: tomorqa, bug'doy, hosil =====
-const GROW_TIME = 300;          // bug'doy pishishi (sekund): tezroq
+const GROW_TIME = 150;          // bug'doy pishishi (sekund)
 const FIELD_MAX = 10;           // tomorqa kvadratlarining eng ko'p soni (keyin o'zgartirish mumkin)
 const fieldState = new Map();   // "x,z" -> { s: 'chopilgan'|'ekilgan'|'pishgan', grow }
 const fieldMeshes = new Map();  // "x,z" -> mesh
@@ -1546,8 +1546,8 @@ function farmerUpdate(npc, dt) {
       if (f.t >= 2) {
         fieldState.set(k, { s: 'chopilgan', grow: 0 });
         setFieldVisual(k);
-        state.food += 5;
-        showMsg('Dehqon bug\'doy yig\'di: +5 ovqat ombor ga tushdi.');
+        state.food += 3;
+        showMsg('Dehqon bug\'doy yig\'di: +3 ovqat omborga tushdi.');
         f.phase = 'seek';
       }
     }
@@ -1677,6 +1677,8 @@ function strikeEnemy() {
   if (!et) return;
   state.strikeCd = 1.2;
   et.hp -= 5;
+  // Raqibga hujum qilsangiz, yaqindagi sheriklari ham nishonga olinadi
+  if (et.rival) for (const o of enemies) if (o.rival && dist2(o.x, o.z, et.x, et.z) < 10) o.angry = true;
   setKnock(et, player.position.x, player.position.z, et.x, et.z);
   if (et.hp <= 0) {
     showMsg('Yovuz yengildi!');
@@ -1782,8 +1784,9 @@ function updateCombat(dt) {
     n.cd = Math.max(0, (n.cd || 0) - dt);
     let et = null, bd = 25;
     for (const e of enemies) {
-      if (e.rival) continue;   // askarlar raqib qo'shinini ruxsatsiz quvmaydi
       const d = dist2(n.mesh.position.x, n.mesh.position.z, e.x, e.z);
+      // Raqibga faqat siz urgan bo'lsangiz yoki u sizga yaqin kelsa tashlanadi
+      if (e.rival && !e.angry && dist2(player.position.x, player.position.z, e.x, e.z) > 8) continue;
       if (d < bd) { bd = d; et = e; }
     }
     // Jangga yoki qahramondan uzoqda qolsa yuguradi
@@ -2268,6 +2271,7 @@ function updateWork(dt) {
 
 // ===== Raqib qirollik: boss va 3 ta sherigi =====
 const RIVAL_POS = { x: 60, z: -60 };     // sizdan uzoqda, shimoli-sharqda
+const RIVAL_GROW = 60;                   // raqibga yangi odam har 60 soniyada keladi
 const RIVAL_RESPAWN = 120;               // boss 2 daqiqada o'z uyida tiriladi
 const BOSS_HP = 60, BOSS_DMG = 6;        // sizning jon 50, zarba 5 dan biroz ko'p va 1 ta ko'proq
 const FOLLOW_HP = 30, FOLLOW_DMG = 4;
@@ -2291,7 +2295,7 @@ function spawnRivalGroup() {
   rival.boss.followers = [];          // boshida hech qanday askar yo'q
   rival.boss.hadFollowers = false;
   rival.people = 0;                   // hali kasbi yo'q odamlar
-  rival.nextAt = gameTime + NEWCOMER_INTERVAL;
+  rival.nextAt = gameTime + RIVAL_GROW;
   rival.beds = 1;                     // boshlang'ich kravat
   rival.workers = 0;                  // yig'uvchilar
   rival.wood = 5;                     // boshlang'ich zaxira
@@ -2328,15 +2332,15 @@ function rivalDecide(boss) {
 
 // Ishchilar resurs yig'adi (daraxt tez, tosh sekin)
 function rivalEconomy(dt) {
-  rival.wood += rival.workers * dt / 40;
-  rival.stone += rival.workers * dt / 60;
+  rival.wood += rival.workers * dt / 20;
+  rival.stone += rival.workers * dt / 30;
 }
 
 // Yangi odam faqat bo'sh kravat bo'lsa keladi
 function rivalGrow() {
   const r = rival;
   if (gameTime < r.nextAt) return;
-  r.nextAt += NEWCOMER_INTERVAL;
+  r.nextAt += RIVAL_GROW;
   const soldiers = r.boss.followers.filter(f => enemies.includes(f) && !f.fleeing).length;
   if (r.beds > r.workers + soldiers + r.people) r.people++;
 }
@@ -2369,7 +2373,7 @@ function updateRival(dt) {
   rivalGrow();
   rivalEconomy(dt);
   rival.thinkT += dt;
-  if (rival.thinkT >= 20) { rival.thinkT = 0; rivalDecide(boss); }
+  if (rival.thinkT >= 10) { rival.thinkT = 0; rivalDecide(boss); }
   const alive = boss.followers.filter(f => enemies.includes(f) && !f.fleeing);
 
   // Askarlari bo'lgan, lekin hammasi o'lgan boss qochadi
