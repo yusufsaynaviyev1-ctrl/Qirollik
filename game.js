@@ -308,9 +308,9 @@ function loadScript(url) {
 }
 
 // Istalgan GLB modelni yuklaydi (GLTFLoader allaqachon yuklangan bo'lishi kerak)
-async function loadNamedModel(file) {
+async function loadNamedModel(file, manager) {
   try {
-    const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().load(file, res, undefined, rej));
+    const gltf = await new Promise((res, rej) => new THREE.GLTFLoader(manager).load(file, res, undefined, rej));
     return gltf.scene;
   } catch (e) {
     return null;
@@ -2557,6 +2557,8 @@ function addGrass(count = 1800) {
 }
 
 // Ishga tushirish: avval rasmlar yuklanadi, keyin dunyo quriladi
+let benchModel = null;
+
 async function init() {
   const textures = await Promise.all([
     loadTex('brick.jpg'),
@@ -2686,6 +2688,10 @@ async function init() {
   addGrass();
   treeModel = await loadNamedModel('tree_default.glb');
   rockModel = await loadNamedModel('stone_largeA.glb');
+  // Stol rangi 'Textures' papkasidan emas, asosiy papkadagi colormap.png dan olinadi
+  const benchFiles = new THREE.LoadingManager();
+  benchFiles.setURLModifier(u => u.replace('Textures/colormap.png', 'colormap.png'));
+  benchModel = await loadNamedModel('workbench.glb', benchFiles);
   buildNodes();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
@@ -2918,7 +2924,10 @@ function updateGhost() {
 
 function makeBuilding(kind, cx, cz, axis) {
   const group = new THREE.Group(), start = OBSTACLES.length;
-  if (kind === 'stol') {
+  if (kind === 'stol' && benchModel) {
+    group.add(placeModel(benchModel, cx, cz, 1));   // oxirgi son: stol balandligi
+    OBSTACLES.push({ minX: cx - 0.6, maxX: cx + 0.6, minZ: cz - 0.4, maxZ: cz + 0.4, floor: 0 });
+  } else if (kind === 'stol') {
     const mat = new THREE.MeshLambertMaterial({ color: 0xa9743f });
     const part = (w, h, d, x, y, z) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
