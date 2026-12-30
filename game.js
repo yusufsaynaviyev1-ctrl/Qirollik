@@ -1,7 +1,7 @@
 // Qirollik o'yini: 2-bosqich. Aholi, ovqat, kravat, shikoyat. 5 daqiqa = 1 kun.
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.3));
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.prepend(renderer.domElement);   // tugmalar ustida tursin
 
@@ -407,8 +407,9 @@ function applyFrame(a) {
   // Kadr bo'lmasa (masalan, konchida 'dig' yo'q), turish kadri ko'rsatiladi
   // Qorovulda raqamli va yugurish kadrlari yo'q: harakatda "walk" rasmi
   const tex = set[name] || (a.guard && /^(walk|run)/.test(name) ? set.walk : null) || set.idle || null;
+  const had = !!a.sprite.material.map;
   a.sprite.material.map = tex;
-  a.sprite.material.needsUpdate = true;
+  if (had !== !!tex) a.sprite.material.needsUpdate = true;   // kadr almashganda qayta kompilyatsiya shart emas
   if (tex && tex.image && tex.image.height) {
     // Kadr o'lchami o'zgaruvchan: balandlik o'zgarmaydi, kenglik kadrga moslanadi
     // O'tinchi chopish kadrida bolta boshdan baland: qahramon kichrayib qolmasin
@@ -1515,7 +1516,7 @@ function updateEnemies(dt) {
   // Kun va tun: 150s kun, 60s shom, 60s tun, 30s tong
   const t = gameTime % 300;
   const night = t < 150 ? 0 : t < 210 ? (t - 150) / 60 : t < 270 ? 1 : (300 - t) / 30;
-  const light = "brightness(" + (1 - 0.6 * night).toFixed(2) + ")";
+  const light = night ? "brightness(" + (1 - 0.6 * night).toFixed(2) + ")" : "";   // kunduzi filtr o'chiq
   if (renderer.domElement.style.filter !== light) renderer.domElement.style.filter = light;
   if (gameTime >= nextEnemyAt) {
     wave++;
@@ -1742,6 +1743,16 @@ const PATH_GRID = 0.5;
 const PATH_MIN = -40, PATH_MAX = 40;
 
 // Boshlang'ichdan maqsadgacha bo'sh kvadratlar bo'yicha eng qisqa yo'l
+// Yo'l qidirishda har katakni qayta tekshirmaslik uchun kesh
+const pathCache = new Map();
+let pathCacheSize = -1;
+function pathBlocked(k, x, z) {
+  if (pathCacheSize !== OBSTACLES.length) { pathCache.clear(); pathCacheSize = OBSTACLES.length; }
+  let v = pathCache.get(k);
+  if (v === undefined) pathCache.set(k, v = blocked(x, z, 0, false));
+  return v;
+}
+
 function findPath(sx, sz, tx, tz) {
   const N = Math.round((PATH_MAX - PATH_MIN) / PATH_GRID) + 1;
   const toIdx = v => Math.round((v - PATH_MIN) / PATH_GRID);
@@ -1761,7 +1772,7 @@ function findPath(sx, sz, tx, tz) {
       if (ni < 0 || nj < 0 || ni >= N || nj >= N) continue;
       const nk = key(ni, nj);
       if (prev.has(nk)) continue;
-      if (nk !== goalK && blocked(toW(ni), toW(nj), 0, false)) continue;
+      if (nk !== goalK && pathBlocked(nk, toW(ni), toW(nj))) continue;
       prev.set(nk, key(i, j));
       q.push([ni, nj]);
     }
@@ -2539,7 +2550,20 @@ function update(dt) {
 }
 
 let last = performance.now();
+// FPS ko'rsatkichi (chap tepa burchak)
+const fpsBox = document.createElement('div');
+fpsBox.style.cssText = 'position:fixed;top:0;left:2px;z-index:20;color:#fff;background:rgba(0,0,0,0.5);' +
+  'font:bold 11px monospace;padding:1px 5px;border-radius:4px;pointer-events:none;';
+document.body.appendChild(fpsBox);
+let fpsFrames = 0, fpsStart = 0;
+
 function animate(now) {
+  fpsFrames++;
+  if (now - fpsStart >= 500) {
+    fpsBox.textContent = 'FPS: ' + Math.round(fpsFrames * 1000 / (now - fpsStart));
+    fpsFrames = 0;
+    fpsStart = now;
+  }
   requestAnimationFrame(animate);
   const dt = Math.min((now - last) / 1000, 0.05);
   last = now;
@@ -2548,7 +2572,7 @@ function animate(now) {
 }
 
 // O't: bitta InstancedMesh, telefonga yengil
-function addGrass(count = 1800) {
+function addGrass(count = 900) {
   const v = [], n = [];
   for (const [dx, dz, h] of [[0, 0, 0.35], [0.12, 0.05, 0.25], [-0.1, 0.08, 0.28]]) {
     v.push(dx - 0.04, 0, dz, dx + 0.04, 0, dz, dx * 1.5, h, dz);
@@ -2557,7 +2581,8 @@ function addGrass(count = 1800) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
-  const grass = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0x4e8f35, side: THREE.DoubleSide }), count);
+  const mat = new THREE.MeshLambertMaterial({ color: 0x4e8f35, side: THREE.DoubleSide });
+  const chunks = Array.from({ length: 9 }, () => []);   // maydon 3x3 bo'lakka bo'linadi
   const o = new THREE.Object3D();
   const near = (x, z, cx, cz, r) => Math.abs(x - cx) < r && Math.abs(z - cz) < r;
   let i = 0;
@@ -2569,9 +2594,17 @@ function addGrass(count = 1800) {
     o.rotation.y = Math.random() * Math.PI;
     o.scale.setScalar(0.7 + Math.random() * 0.6);
     o.updateMatrix();
-    grass.setMatrixAt(i++, o.matrix);
+    chunks[Math.floor((x + 45) / 30) * 3 + Math.floor((z + 45) / 30)].push(o.matrix.clone());
+    i++;
   }
-  scene.add(grass);
+  // Har bo'lakning o'z chegarasi bor: kamera qaramayotgani chizilmaydi
+  chunks.forEach((list, k) => {
+    const g = geo.clone();
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(Math.floor(k / 3) * 30 - 30, 0, (k % 3) * 30 - 30), 23);
+    const grass = new THREE.InstancedMesh(g, mat, list.length);
+    list.forEach((m, j) => grass.setMatrixAt(j, m));
+    scene.add(grass);
+  });
 }
 
 // Ishga tushirish: avval rasmlar yuklanadi, keyin dunyo quriladi
@@ -2941,6 +2974,7 @@ function updateGhost() {
 }
 
 function makeBuilding(kind, cx, cz, axis) {
+  pathCacheSize = -1;
   const group = new THREE.Group(), start = OBSTACLES.length;
   if (kind === 'stol' && benchModel) {
     group.add(placeModel(benchModel, cx, cz, 1));   // oxirgi son: stol balandligi
@@ -2960,7 +2994,7 @@ function makeBuilding(kind, cx, cz, axis) {
     const mat = new THREE.MeshLambertMaterial({ color: kind === 'tom' ? 0x8b3a2b : 0xb08a5a });
     if (kind === 'tom') {
       const m = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.2, 2.3), mat);
-      m.position.set(cx, ROOF_Y - 0.1, cz);
+      m.position.set(cx, ROOF_Y - 0.06, cz);   // usti devor va zinadan 4 sm baland: miltillamaydi
       group.add(m);
     } else {
       const sign = axis[1] === '+' ? 1 : -1;
@@ -3004,6 +3038,7 @@ function demolish() {
   const b = nearBuilt();
   if (!b || state.held !== 'kirka' || countItem('kirka') < 1) return;
   scene.remove(b.group);
+  pathCacheSize = -1;
   for (const o of b.obs) OBSTACLES.splice(OBSTACLES.indexOf(o), 1);
   BUILT.splice(BUILT.indexOf(b), 1);
   addItem(b.kind, 1);
