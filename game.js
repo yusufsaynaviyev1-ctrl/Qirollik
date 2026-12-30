@@ -1123,11 +1123,14 @@ function houseAt(x, z) {
   return null;
 }
 
+// Yerga qo'yilgan kravatlar (uyda emas): faqat ko'rinish, aholi joyi hisoblanmaydi
+const groundBeds = [];
+
 function placeBed() {
   const px = player.position.x, pz = player.position.z;
   const h = houseAt(px, pz);
-  if (!h) return;
-  for (const b of h.bedObjs) {
+  const all = h ? h.bedObjs : groundBeds;
+  for (const b of [...all, ...groundBeds]) {
     if (Math.hypot(b.x - px, b.z - pz) < 1.6) {
       showMsg('Bu joyda kravat bor. Boshqa joy tanlang.');
       return;
@@ -1139,10 +1142,15 @@ function placeBed() {
     return;
   }
   const bed = makeBed(scene, px, pz);
-  h.bedObjs.push(bed);
-  h.beds++;
+  if (h) {
+    h.bedObjs.push(bed);
+    h.beds++;
+    showMsg('Kravat qo\'yildi. Bu uyda endi 1 joy ko\'proq.');
+  } else {
+    groundBeds.push({ x: px, z: pz, used: false, mesh: bed });
+    showMsg('Kravat yerga qo\'yildi. Aholi shu yerda yashay oladi.');
+  }
   if (countItem('kravat') === 0) state.held = null;
-  showMsg('Kravat qo\'yildi. Bu uyda endi 1 joy ko\'proq.');
 }
 
 // ===== Aholi menyusi: ketmon berish, qurol (keyinroq), kasbni bekor qilish =====
@@ -2027,7 +2035,7 @@ let nextNewcomerAt = NEWCOMER_INTERVAL;
 let nearNewcomer = null;
 
 function freeBedExists() {
-  return HOUSES.some(h => h.bedsUsed < h.beds);
+  return HOUSES.some(h => h.bedsUsed < h.beds) || groundBeds.some(g => !g.used);
 }
 
 function spawnNewcomer() {
@@ -2315,12 +2323,25 @@ let nearAction = null;
 // Kravat berish: bo'sh kravatli uy topsa, odamga joy beradi
 function assignBed(npc) {
   const h = HOUSES.find(h => h.bedsUsed < h.beds);
-  if (!h) return false;
-  h.bedsUsed++;
-  npc.houseRef = h;
+  if (h) {
+    h.bedsUsed++;
+    npc.houseRef = h;
+    npc.hasBed = true;
+    npc.home.set(h.x, h.z + 4);
+    return true;
+  }
+  const gb = groundBeds.find(g => !g.used);   // yerdagi kravat ham aholi joyi
+  if (!gb) return false;
+  gb.used = true;
+  npc.bedRef = gb;
   npc.hasBed = true;
-  npc.home.set(h.x, h.z + 4);
+  npc.home.set(gb.x, gb.z + 1.5);
   return true;
+}
+
+function releaseBed(npc) {
+  if (npc.houseRef) npc.houseRef.bedsUsed = Math.max(0, npc.houseRef.bedsUsed - 1);
+  if (npc.bedRef) npc.bedRef.used = false;
 }
 
 // Odam ovqat va kravat talab qiladi. Hal bo'lsa, shikoyat yopiladi.
@@ -2355,7 +2376,7 @@ function kill(npc) {
   scene.remove(npc.actor.sprite);
   const i = NPCS.indexOf(npc);
   if (i >= 0) NPCS.splice(i, 1);
-  if (npc.houseRef) npc.houseRef.bedsUsed = Math.max(0, npc.houseRef.bedsUsed - 1);
+  releaseBed(npc);
   showMsg('Aholidan biri o\'ldi.');
 }
 
@@ -2648,7 +2669,7 @@ function update(dt) {
   nearNpc = npcCand;
   if (npcCand && (!kind || npcD < bestD)) { kind = 'npc'; bestD = npcD; }
 
-  if (state.held === 'kravat' && houseAt(player.position.x, player.position.z)) kind = 'place';
+  if (state.held === 'kravat' && playerFloor === 0) kind = 'place';
   if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
   if (!kind && Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z) < 2.5 && playerFloor === 0) kind = 'chest';
   if (nearNewcomer) kind = 'newcomer';
@@ -3309,7 +3330,7 @@ function loadGame() {
   while (NPCS.length > d.npcs.length) {
     const n = NPCS.pop();
     scene.remove(n.mesh);
-    if (n.houseRef) n.houseRef.bedsUsed--;
+    releaseBed(n);
   }
   d.npcs.forEach((q, i) => {
     let n = NPCS[i];
