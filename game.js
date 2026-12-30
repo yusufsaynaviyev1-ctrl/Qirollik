@@ -1,7 +1,7 @@
 // Qirollik o'yini: 2-bosqich. Aholi, ovqat, kravat, shikoyat. 5 daqiqa = 1 kun.
 
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.3));
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.prepend(renderer.domElement);   // tugmalar ustida tursin
 
@@ -1924,11 +1924,15 @@ function gatherUpdate(npc, dt) {
   const type = npc.job === 'tosh' ? 'tosh' : 'yogoch';
 
   if (g.phase === 'seek') {
-    let best = null, bd = 1e9;
-    for (const nd of NODES) {
-      if (nd.type !== type || nd.left <= 0 || (nd.claimed && nd.claimed !== npc)) continue;
-      const d = Math.hypot(nd.x - npc.mesh.position.x, nd.z - npc.mesh.position.z);
-      if (d < bd) { bd = d; best = nd; }
+    // Eng yaqin 3 ta bo'sh resursdan, yo'l bilan yetib boradiganini tanlaydi
+    const cands = NODES
+      .filter(nd => nd.type === type && nd.left > 0 && (!nd.claimed || nd.claimed === npc))
+      .map(nd => ({ nd, d: Math.hypot(nd.x - npc.mesh.position.x, nd.z - npc.mesh.position.z) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3);
+    let best = null;
+    for (const c of cands) {
+      if (findPath(npc.mesh.position.x, npc.mesh.position.z, c.nd.x, c.nd.z)) { best = c.nd; break; }
     }
     if (!best) {
       tickAnim(npc.actor, dt, 'idle');
@@ -1955,7 +1959,7 @@ function gatherUpdate(npc, dt) {
       return;
     }
     followPath(npc, nd.x, nd.z, dt);
-    if (Math.hypot(nd.x - npc.mesh.position.x, nd.z - npc.mesh.position.z) < 0.8) {
+    if (Math.hypot(nd.x - npc.mesh.position.x, nd.z - npc.mesh.position.z) < 1.4) {
       g.phase = 'work';
       g.t = 0;
     }
