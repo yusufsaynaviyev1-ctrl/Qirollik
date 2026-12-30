@@ -3098,7 +3098,9 @@ async function init() {
   chestMesh.position.set(CHEST_POS.x, 0.4, CHEST_POS.z);
   scene.add(chestMesh);
 
-  if (!ZERO_START) { spawnNPCs(); loadGame(); }
+  if (!ZERO_START) spawnNPCs();
+  // Yuklashda xato bo'lsa ham o'yin ochiladi va eski saqlov ustiga yozilmaydi
+  try { loadGame(); } catch (e) { canSave = false; showMsg('Saqlovni yuklashda xato: ' + e.message); }
   if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
   else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
   requestAnimationFrame(animate);
@@ -3425,15 +3427,34 @@ document.body.appendChild(holdBar);
 const SAVE_KEY = 'qirolik-save-1';
 let canSave = false;
 
+// Aholi qo'lida olib ketayotgan resurs ham sandiqqa hisoblanadi
+function carriedChest() {
+  const c = Object.assign({}, CHEST);
+  for (const n of NPCS) if (n.gather && n.gather.phase === 'carry') c[n.gather.carry] = (c[n.gather.carry] || 0) + 1;
+  return c;
+}
+
 function saveGame() {
   if (!canSave) return;
   const data = {
     broken: DOORS.map(d => d.broken), food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt, wave,
-    pos: playerFloor === 0 ? [player.position.x, player.position.z] : null,
+    pos: [player.position.x, player.position.z],
     built: BUILT.map(b => [b.kind, b.x, b.z, b.axis]),
     dug: [...dugCells.keys()], fields: [...fieldState],
     beds: HOUSES.flatMap(h => h.bedObjs.slice(4).map(b => [b.x, b.z])),
-    npcs: NPCS.map(n => ({ x: n.mesh.position.x, z: n.mesh.position.z, job: n.job, hp: n.hp, plots: [...n.plots] }))
+    chest: carriedChest(), nextNewcomerAt,
+    hero: { hp: state.hp, dead: !!state.dead, deadTimer: state.deadTimer, floor: playerFloor, held: state.held },
+    doorHp: DOORS.map(d => d.hp),
+    nodes: NODES.map(n => [n.left, n.respawn]),
+    newcomers: newcomers.map(c => [c.x, c.z, c.life]),
+    enemies: enemies.map(e => ({ x: e.x, z: e.z, hp: e.hp, warned: e.warned, rival: !!e.rival, boss: !!e.boss,
+      fleeing: !!e.fleeing, fleeT: e.fleeT || 0, hadFollowers: !!e.hadFollowers })),
+    rival: { respawn: rival.respawn, nextAt: rival.nextAt, people: rival.people, beds: rival.beds,
+      workers: rival.workers, wood: rival.wood, stone: rival.stone, thinkT: rival.thinkT },
+    ground: groundBeds.map(g => [g.x, g.z]),
+    npcs: NPCS.map(n => ({ x: n.mesh.position.x, z: n.mesh.position.z, job: n.job, hp: n.hp, plots: [...n.plots],
+      home: [n.home.x, n.home.y], nextMeal: n.nextMeal, hungry: n.hungry, weak: n.weak, weakTime: n.weakTime,
+      scout: n.scout ? n.scout.phase : null }))
   };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) {}
 }
@@ -3453,7 +3474,7 @@ function loadGame() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) {}
   canSave = true;
-  if (!d) return giveStartJobs();   // faqat yangi o'yinda
+  if (!d) { if (!ZERO_START) giveStartJobs(); return; }   // yangi o'yin
   state.food = d.food; state.slots = d.slots; state.crafts = d.crafts;
   (d.broken || []).forEach((v, i) => { if (v && DOORS[i]) { DOORS[i].broken = true; DOORS[i].pivot.visible = false; } });
   renderInventory();   // ekrandagi inventarni ham yangilash
@@ -3474,6 +3495,10 @@ function loadGame() {
     const h = houseAt(x, z);
     if (h) { h.bedObjs.push(makeBed(scene, x, z)); h.beds++; }
   }
+  Object.assign(CHEST, d.chest || {});
+  nextNewcomerAt = d.nextNewcomerAt || gameTime + NEWCOMER_INTERVAL;
+  // Yerdagi kravatlar aholidan oldin tiklanadi, ular joy topishi uchun
+  for (const [x, z] of d.ground || []) groundBeds.push({ x, z, used: false, mesh: makeBed(scene, x, z) });
   while (NPCS.length > d.npcs.length) {
     const n = NPCS.pop();
     scene.remove(n.mesh);
@@ -3496,11 +3521,57 @@ function loadGame() {
     else if (q.job === 'tosh') setLook(n.actor, 'konchi', true);
     else if (q.job === 'qorovul') setLook(n.actor, 'guard', true);
     else if (q.job === 'askar') { setLook(n.actor, 'soldier', true); n.home.set(q.x, q.z); n.cd = 0; }
-    else if (q.job) setLook(n.actor, 'otinchi', true);
+    else if (q.job === 'yogoch') setLook(n.actor, 'otinchi', true);
+    if (q.home) {
+      n.home.set(q.home[0], q.home[1]);
+      n.nextMeal = q.nextMeal; n.hungry = q.hungry; n.weak = q.weak; n.weakTime = q.weakTime;
+      pickTarget(n);
+    }
+    if (q.scout) n.scout = { phase: q.scout };
   });
+  loadWorld(d);
+}
+
+// Qahramon, daraxt va toshlar, yovuzlar, raqib qirollik
+function loadWorld(d) {
+  const h = d.hero;
+  if (h) {
+    state.hp = h.hp; state.dead = h.dead; state.deadTimer = h.deadTimer; state.held = h.held;
+    playerFloor = h.floor;
+    player.position.y = h.floor * STAIRS.rise;
+    player.visible = !h.dead;
+  }
+  (d.doorHp || []).forEach((v, i) => { if (DOORS[i] && v != null) DOORS[i].hp = v; });
+  (d.nodes || []).forEach(([left, respawn], i) => {
+    const n = NODES[i];
+    if (!n) return;
+    n.left = left; n.respawn = respawn; n.mesh.visible = left > 0;
+  });
+  for (const [x, z, life] of d.newcomers || []) {
+    spawnNewcomer();
+    const c = newcomers[newcomers.length - 1];
+    c.x = x; c.z = z; c.life = life;
+    c.actor.sprite.position.set(x, 0, z);
+  }
+  if (d.rival) Object.assign(rival, d.rival);
+  const followers = [];
+  for (const q of d.enemies || []) {
+    let u;
+    if (q.rival) u = makeRivalUnit(q.x, q.z, q.boss);
+    else { spawnEnemy(); u = enemies[enemies.length - 1]; }
+    Object.assign(u, { x: q.x, z: q.z, hp: q.hp, warned: q.warned, fleeing: q.fleeing, fleeT: q.fleeT });
+    u.actor.sprite.position.set(q.x, 0, q.z);
+    if (q.rival && q.boss) { rival.boss = u; u.hadFollowers = q.hadFollowers; }
+    else if (q.rival) followers.push(u);
+  }
+  if (rival.boss) {
+    rival.boss.followers = followers;
+    followers.forEach(f => { f.leader = rival.boss; });
+  }
 }
 
 setInterval(saveGame, 5000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
+window.addEventListener('pagehide', saveGame);
 
 init();
