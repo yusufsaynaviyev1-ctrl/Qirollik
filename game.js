@@ -78,7 +78,7 @@ const SLOT_MAX = 16;   // inventar katagi (16 ta katak)
 const STACK_MAX = 16;  // bitta katakda bir turdan eng ko'p 16 ta
 const ZERO_START = true;   // 0 dan boshlash: uy, aholi va boshlang'ich resurs yo'q
 const state = {
-  food: ZERO_START ? 0 : 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null,
+  food: ZERO_START ? 15 : 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null,
   hp: 50, dead: false, deadTimer: 0, strikeCd: 0
 };
 
@@ -1030,21 +1030,31 @@ document.body.appendChild(invPanel);
 
 const ITEM_LABEL = { stol: 'Craft stol', eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Toshli kirka', ykirka: 'Yog\'och kirka', bolta: 'Bolta' };
 
+const SLOT_EMOJI = { ketmon: '⚒️', kravat: '🛏️', qilich: '🗡️', ykirka: '⛏️', wood: '🪵', stone: '🪨',
+  devor: '🧱', darvoza: '⛩️', minora: '🗼', stol: '🛠️', eshik: '🚪', tom: '🏠', zina: '🪜' };
+
 function renderSlot(el, s) {
   el.innerHTML = '';
   el.dataset.item = s ? s.type : '';
-  const icon = s && (s.type === 'kirka' || s.type === 'bolta');
-  el.style.backgroundImage = icon ? 'url(' + s.type + '.png)' : '';
+  const img = s && (s.type === 'kirka' || s.type === 'bolta');
+  el.style.backgroundImage = img ? 'url(' + s.type + '.png)' : '';
   el.style.backgroundSize = '75%';
   el.style.backgroundRepeat = 'no-repeat';
   el.style.backgroundPosition = 'center';
   if (!s) return;
+  if (!img) {
+    const pic = document.createElement('div');
+    pic.style.cssText = 'font-size:30px;line-height:34px;';
+    pic.textContent = SLOT_EMOJI[s.type] || '📦';
+    el.appendChild(pic);
+  }
   const name = document.createElement('div');
   name.textContent = ITEM_LABEL[s.type] || s.type;
+  name.style.cssText = 'font-size:10px;line-height:11px;';
   const cnt = document.createElement('div');
   cnt.textContent = s.count;
   cnt.style.cssText = 'font-weight:bold;font-size:15px;';
-  if (!icon) el.appendChild(name);   // kirka va boltada nom o'rniga rasm
+  if (!img) el.appendChild(name);
   el.appendChild(cnt);
 }
 
@@ -1314,12 +1324,35 @@ function updateDig(dt) {
   d.t += dt;
   if (d.t >= 3) {
     state.dig = null;
-    finishDig(d.cx, d.cz);
+    if (d.till) finishTill(d.cx, d.cz);
+    else finishDig(d.cx, d.cz);
   }
 }
 
+// Yer chopish: tomorqa uchun (suv yonidagi kvadrat)
+function tillable(cx, cz) {
+  return isFieldCell(cx, cz) && !fieldState.has(cellKey(cx, cz)) && state.held === 'ketmon' && countItem('ketmon') > 0;
+}
+
+function startTill() {
+  const cx = Math.round(player.position.x), cz = Math.round(player.position.z);
+  if (!tillable(cx, cz)) {
+    showMsg('Bu yerni chopib bo\'lmaydi (suv yonida, ketmon qo\'lda bo\'lishi kerak).');
+    return;
+  }
+  state.dig = { cx, cz, t: 0, till: true };
+  showMsg('Yer chopilmoqda... (3 soniya)');
+}
+
+function finishTill(cx, cz) {
+  const k = cellKey(cx, cz);
+  fieldState.set(k, { s: 'chopilgan', grow: 0 });
+  setFieldVisual(k);
+  showMsg('Yer chopildi. Endi ekin ekish mumkin.');
+}
+
 // ===== Dehqonchilik: tomorqa, bug'doy, hosil =====
-const GROW_TIME = 600;          // bug'doy pishishi (sekund) = 2 kun
+const GROW_TIME = 300;          // bug'doy pishishi (sekund): tezroq
 const FIELD_MAX = 10;           // tomorqa kvadratlarining eng ko'p soni (keyin o'zgartirish mumkin)
 const fieldState = new Map();   // "x,z" -> { s: 'chopilgan'|'ekilgan'|'pishgan', grow }
 const fieldMeshes = new Map();  // "x,z" -> mesh
@@ -1443,7 +1476,7 @@ function farmerUpdate(npc, dt) {
       const st = fieldState.get(k);
       const own = owner.get(k);
       if (own && own !== npc) continue;                    // boshqa dehqonning tomorqasi
-      if (!own && st) continue;                            // begona, band kvadrat
+      if (!own && st && st.s !== 'chopilgan') continue;    // begona, band kvadrat (chopilgan yerni hamma ekishi mumkin)
       if (!own && npc.plots.size >= FIELD_MAX) continue;   // shu dehqonning limiti to'lgan
       let kind = null;
       if (st && st.s === 'pishgan') kind = 'harvest';
@@ -1517,7 +1550,7 @@ function giveGuard(npc) {
 
 function spawnEnemy() {
   const ang = Math.random() * Math.PI * 2;
-  const x = Math.cos(ang) * 60, z = Math.sin(ang) * 60;
+  const x = Math.cos(ang) * 85, z = Math.sin(ang) * 85;
   const actor = makeActor(x, z);
   actor.yovuz = true;
   applyFrame(actor);
@@ -2033,7 +2066,7 @@ function takeFromChest() {
 }
 
 // ===== Tashqaridan yangi aholi =====
-const NEWCOMER_INTERVAL = 180;   // har 3 daqiqada (real vaqt sekundida)
+const NEWCOMER_INTERVAL = 120;   // har 2 daqiqada (real vaqt sekundida)
 const NEWCOMER_COST = 5;         // qabul qilish narxi (ovqat)
 const newcomers = [];
 let nextNewcomerAt = NEWCOMER_INTERVAL;
@@ -2465,6 +2498,7 @@ function kill(npc) {
 
 function doAction(kind) {
   if (kind === 'chop' || kind === 'mine') { startWork(kind); return; }
+  if (kind === 'till') { startTill(); return; }
   if (kind === 'table') {
     openCraftMenu();
   } else if (kind === 'fixdoor') {
@@ -2757,6 +2791,7 @@ function update(dt) {
   if (npcCand && (!kind || npcD < bestD)) { kind = 'npc'; bestD = npcD; }
 
   if (state.held === 'kravat' && playerFloor === 0) kind = 'place';
+  if (!kind && playerFloor === 0 && tillable(Math.round(player.position.x), Math.round(player.position.z))) kind = 'till';
   if (!kind && playerFloor === 0 && canDigAt(Math.round(player.position.x), Math.round(player.position.z))) kind = 'dig';
   if (!kind && Math.hypot(player.position.x - CHEST_POS.x, player.position.z - CHEST_POS.z) < 2.5 && playerFloor === 0) kind = 'chest';
   if (nearNewcomer) kind = 'newcomer';
@@ -2770,7 +2805,7 @@ function update(dt) {
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'table' ? 'Craft' : kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'chop' ? 'Chopish' : kind === 'mine' ? 'Qazib olish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Ariq tortish' : kind === 'till' ? 'Yer chopish' : kind === 'chop' ? 'Chopish' : kind === 'mine' ? 'Qazib olish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -2798,6 +2833,7 @@ function update(dt) {
   updateShelter();
   updateDig(dt);
   updateWork(dt);
+  updateBedGhost();
   updateRival(dt);
   updateFields(dt);
   updateEnemies(dt);
@@ -3250,6 +3286,30 @@ function build(kind) {
 
 // Havoda suzib turadigan shaffof nusxa
 let ghost = null, ghostKey = '';
+// Kravatning shaffof nusxasi: qo'yish mumkin bo'lgan joyda
+let bedGhost = null;
+function updateBedGhost() {
+  const show = state.held === 'kravat' && countItem('kravat') > 0 && playerFloor === 0 && !state.dead;
+  if (!show) {
+    if (bedGhost) bedGhost.visible = false;
+    return;
+  }
+  if (!bedGhost) {
+    bedGhost = new THREE.Group();
+    makeBed(bedGhost, 0, 0);
+    bedGhost.traverse(o => {
+      if (!o.material) return;
+      o.material = o.material.clone();
+      o.material.transparent = true;
+      o.material.opacity = 0.45;
+      o.material.depthWrite = false;
+    });
+    scene.add(bedGhost);
+  }
+  bedGhost.visible = true;
+  bedGhost.position.set(player.position.x, 0, player.position.z);
+}
+
 function updateGhost() {
   const kind = COST[state.held] && countItem(state.held) > 0 && playerFloor === 0 && !state.dead ? state.held : null;
   holdBar.style.display = kind ? 'block' : 'none';
