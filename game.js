@@ -443,6 +443,36 @@ function stairY(x) {
   return t * STAIRS.rise;
 }
 
+// O't ustida yurish ovozi (to'xtovsiz aylanadi, faqat yurganda eshitiladi)
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+const grassVolume = audioCtx.createGain();
+grassVolume.gain.value = 0;
+grassVolume.connect(audioCtx.destination);
+fetch('ot_ovozi.mp3').then(r => r.arrayBuffer()).then(d => audioCtx.decodeAudioData(d, buf => {
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  src.connect(grassVolume);
+  src.start();
+})).catch(() => {});
+// Bir marta chalinadigan ovozlar
+function loadSound(file) {
+  let buf = null;
+  fetch(file).then(r => r.arrayBuffer()).then(d => audioCtx.decodeAudioData(d, b => { buf = b; })).catch(() => {});
+  return () => {
+    if (!buf) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    src.start();
+  };
+}
+const playAlarm = loadSound('xabar.mp3');
+const playVictory = loadSound('galaba.mp3');
+
+// Brauzer ovozni faqat ekranga tegilgandan keyin yoqadi
+['pointerdown', 'touchend', 'keydown'].forEach(e => document.addEventListener(e, () => audioCtx.resume(), true));
+
 // Qurilgan zina va tom
 const ROOF_Y = 3;
 let onBuilt = false, fallSpeed = 0;
@@ -1285,8 +1315,11 @@ function farmerUpdate(npc, dt) {
 }
 
 // ===== Qorovul va dushman =====
-const ENEMY_INTERVAL = 150;    // dushman har 150 sekundda (2,5 daqiqa) keladi
-const GUARD_RANGE = 30;        // qorovul shu masofadagi dushmanni ko'radi
+const ENEMY_INTERVAL = 180;    // dushman har 3 daqiqada hujum qiladi
+// Shuncha hujumdan keyin dushman yana 1 taga ko'payadi (eng ko'pi 10 ta)
+const WAVE_STEPS = [3, 6, 10, 14, 18, 22, 26, 30, 34];
+let wave = 0;
+const GUARD_RANGE = 60;        // qorovul shu masofadagi dushmanni ko'radi
 const enemies = [];
 let gameTime = 0;
 let nextEnemyAt = ENEMY_INTERVAL;
@@ -1311,6 +1344,7 @@ function removeEnemy(e) {
   scene.remove(e.actor.sprite);
   const i = enemies.indexOf(e);
   if (i >= 0) enemies.splice(i, 1);
+  if (!enemies.length) playVictory();   // to'lqin to'liq yengildi
 }
 
 function updateEnemies(dt) {
@@ -1321,20 +1355,21 @@ function updateEnemies(dt) {
   const light = "brightness(" + (1 - 0.6 * night).toFixed(2) + ")";
   if (renderer.domElement.style.filter !== light) renderer.domElement.style.filter = light;
   if (gameTime >= nextEnemyAt) {
-    spawnEnemy();   // har to'lqinda 1 ta yovuz
+    wave++;
+    const count = 1 + WAVE_STEPS.filter(n => wave > n).length;
+    for (let i = 0; i < count; i++) spawnEnemy();
     nextEnemyAt += ENEMY_INTERVAL;
-    showMsg('Dushman yaqinlashmoqda!');
   }
   for (const e of [...enemies]) {
 
     // Qorovullar dushmanni ko'rsa, ogohlantiradi (har bir dushman uchun bir marta)
     if (!e.warned) {
       for (const n of NPCS) {
-        if (n.job !== 'qorovul') continue;
+        if (n.job !== 'qorovul' || n.dead) continue;
         const d = Math.hypot(n.mesh.position.x - e.x, n.mesh.position.z - e.z);
         if (d < GUARD_RANGE) {
-          e.warned = true;
-          showMsg('Ogohlantirish: qorovul dushmanni ko\'rdi!');
+          enemies.forEach(o => o.warned = true);   // bitta to'lqinga bir marta chalinadi
+          playAlarm();
           break;
         }
       }
@@ -2174,6 +2209,12 @@ function update(dt) {
   }
   updatePlayerHeight();
   tickAnim(playerActor, dt, playerState);
+  const p = player.position;
+  const onGrass = playerState !== 'idle' && playerFloor === 0 && p.y === 0 &&
+    !(Math.abs(p.x) < PH.half && Math.abs(p.z) < PH.half) && Math.abs(p.z - RIVER.z) > 2 &&
+    !HOUSES.some(h => Math.abs(p.x - h.x) < 3 && Math.abs(p.z - h.z) < 3) &&
+    !(Math.abs(p.x - WORKSHOP.x) < 3 && Math.abs(p.z - WORKSHOP.z) < 3);
+  grassVolume.gain.value = onGrass ? 0.35 : 0;   // ovoz balandligi
 
   // Qabulchi (qotib turadi, faqat animatsiya)
   if (receptionist) tickAnim(receptionist, dt, 'idle');
@@ -2772,7 +2813,7 @@ let canSave = false;
 function saveGame() {
   if (!canSave) return;
   const data = {
-    food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt,
+    food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt, wave,
     pos: playerFloor === 0 ? [player.position.x, player.position.z] : null,
     built: BUILT.map(b => [b.kind, b.x, b.z, b.axis]),
     dug: [...dugCells.keys()], fields: [...fieldState],
@@ -2782,13 +2823,23 @@ function saveGame() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) {}
 }
 
+// Yangi o'yinda: 2 dehqon, 1 o'tinchi, 1 konchi; qolgan 6 kishi kasbsiz
+function giveStartJobs() {
+  ['dehqon', 'dehqon', 'yogoch', 'tosh'].forEach((job, i) => {
+    const n = NPCS[i];
+    n.job = job;
+    if (job === 'dehqon') setFarmer(n.actor, true);
+    else setLook(n.actor, job === 'tosh' ? 'konchi' : 'otinchi', true);
+  });
+}
+
 function loadGame() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) {}
   canSave = true;
-  if (!d) return;
+  if (!d) return giveStartJobs();   // faqat yangi o'yinda
   state.food = d.food; state.slots = d.slots; state.crafts = d.crafts;
-  gameTime = d.gameTime; nextEnemyAt = d.nextEnemyAt;
+  gameTime = d.gameTime; nextEnemyAt = d.nextEnemyAt; wave = d.wave || 0;
   if (d.pos) player.position.set(d.pos[0], 0, d.pos[1]);
   d.built.forEach(b => makeBuilding(...b));
   for (const k of d.dug) {
