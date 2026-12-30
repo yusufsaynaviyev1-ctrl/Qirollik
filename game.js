@@ -946,15 +946,33 @@ function openCraftMenu() {
   title.textContent = 'Craft';
   title.style.cssText = 'font-weight:bold;margin-bottom:8px;';
   craftMenu.appendChild(title);
+  // Inventardagidek kataklar. Rasmi yo'q buyumlarga belgi qo'yilgan
+  const ICONS = { ketmon: '⚒️', kravat: '🛏️', qilich: '🗡️', devor: '🧱', darvoza: '⛩️', minora: '🗼',
+    stol: '🛠️', eshik: '🚪', tom: '🏠', zina: '🪜' };
+  const grid = document.createElement('div');
+  grid.style.cssText = 'display:grid;grid-template-columns:repeat(4,78px);gap:6px;';
   for (const key of Object.keys(RECIPES)) {
     const r = RECIPES[key];
     const btn = document.createElement('button');
-    btn.textContent = r.name + ' (' + r.wood + ' yog\'och' + (r.stone ? ', ' + r.stone + ' tosh' : '') + ', ' + r.time + ' soniya)';
     btn.disabled = !(countItem('wood') >= r.wood && countItem('stone') >= r.stone);
-    btn.style.cssText = 'display:block;width:100%;margin:6px 0;padding:10px;font-size:15px;';
+    btn.style.cssText = 'height:92px;padding:4px;border-radius:8px;border:2px solid #1e9e1e;background:#0f4d17;color:#fff;' +
+      'display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;line-height:1.3;' +
+      (btn.disabled ? 'opacity:0.4;' : '');
+    const pic = document.createElement('div');
+    pic.style.cssText = 'width:36px;height:36px;font-size:27px;line-height:36px;background:center/contain no-repeat;';
+    if (ICONS[key]) pic.textContent = ICONS[key];
+    else pic.style.backgroundImage = 'url(' + key + '.png)';
+    const name = document.createElement('b');
+    name.textContent = r.name;
+    const cost = document.createElement('div');
+    cost.textContent = [r.wood && r.wood + ' yog\'och', r.stone && r.stone + ' tosh'].filter(Boolean).join(', ');
+    const time = document.createElement('div');
+    time.textContent = r.time + ' s';
+    btn.append(pic, name, cost, time);
     btn.addEventListener('click', () => startCraft(key));
-    craftMenu.appendChild(btn);
+    grid.appendChild(btn);
   }
+  craftMenu.appendChild(grid);
   const inv = document.createElement('div');
   inv.textContent = 'Inventarda: ketmon ' + countItem('ketmon') + ', kravat ' + countItem('kravat');
   inv.style.cssText = 'margin-top:8px;font-size:14px;';
