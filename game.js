@@ -218,7 +218,7 @@ function makeDoor(group, axis, fixed, center, width) {
     ? { minX: hingeA, maxX: hingeA + width, minZ: fixed - 0.1, maxZ: fixed + 0.1 }
     : { minX: fixed - 0.1, maxX: fixed + 0.1, minZ: hingeA, maxZ: hingeA + width };
   DOORS.push({
-    kind: 'door', pivot, angle: 0, target: 0, open: false, box,
+    kind: 'door', hp: DOOR_HP, broken: false, pivot, angle: 0, target: 0, open: false, box,
     x: axis === 'x' ? center : fixed, z: axis === 'x' ? fixed : center
   });
 }
@@ -366,7 +366,7 @@ function applyFrame(a) {
     : a.konchi
     ? (a.flip ? konFlip : konTex)
     : a.guard
-    ? guardTex
+    ? (a.flip && name.startsWith('run') && guardFlip[name] ? guardFlip : guardTex)
     : a.yovuz
     ? (a.flip ? yovFlip : yovTex)
     : a.soldier
@@ -375,7 +375,8 @@ function applyFrame(a) {
       ? (a.flip ? farmFlip : farmTex)
       : (a.flip ? flipTex : frameTex);
   // Kadr bo'lmasa (masalan, konchida 'dig' yo'q), turish kadri ko'rsatiladi
-  const tex = set[name] || set.idle || null;
+  // Qorovulda raqamli va yugurish kadrlari yo'q: harakatda "walk" rasmi
+  const tex = set[name] || (a.guard && /^(walk|run)/.test(name) ? set.walk : null) || set.idle || null;
   a.sprite.material.map = tex;
   a.sprite.material.needsUpdate = true;
   if (tex && tex.image && tex.image.height) {
@@ -472,6 +473,73 @@ const playVictory = loadSound('galaba.mp3');
 
 // Brauzer ovozni faqat ekranga tegilgandan keyin yoqadi
 ['pointerdown', 'touchend', 'keydown'].forEach(e => document.addEventListener(e, () => audioCtx.resume(), true));
+
+// ===== Eshik va berkinish =====
+const DOOR_HP = 12;   // bitta yovuz taxminan 12 soniyada buzadi
+function setDoor(d, open) {
+  d.open = open;
+  d.target = open ? -Math.PI / 2 : 0;
+}
+
+function shelter(npc, dt) {
+  const p = npc.mesh.position;
+  const h = npc.houseRef || HOUSES.slice().sort((a, b) => dist2(p.x, p.z, a.x, a.z) - dist2(p.x, p.z, b.x, b.z))[0];
+  const i = NPCS.indexOf(npc);
+  const tx = h.x + (i % 3 - 1) * 0.7, tz = h.z - 0.2 - (i % 2) * 0.6;
+  npc.run = true;
+  if (dist2(p.x, p.z, tx, tz) > 0.5) followPath(npc, tx, tz, dt);
+  else tickAnim(npc.actor, dt, 'idle');
+}
+
+let wasAlarm = false;
+function updateShelter() {
+  const alarm = enemies.length > 0;
+  const inside = (o, h) => Math.abs(o.x - h.x) < 2.6 && Math.abs(o.z - h.z) < 2.6;
+  for (const h of HOUSES) {
+    const d = DOORS.find(q => q.x === h.x && q.z === h.z + 3);
+    if (!d || d.broken) continue;
+    if (alarm) {
+      // Eshik oldida hech kim qolmaganda yopiladi: hech kim tiqilib qolmaydi
+      const near = o => dist2(o.x, o.z, d.x, d.z) < 1.3;
+      const people = NPCS.filter(n => !n.dead).map(n => n.mesh.position);
+      if (d.open && !near(player.position) && !people.some(near) && people.some(o => inside(o, h))) setDoor(d, false);
+    } else if (wasAlarm) setDoor(d, true);
+  }
+  if (!alarm) NPCS.forEach(n => { if (n.job !== 'askar') n.run = false; });
+  wasAlarm = alarm;
+}
+
+// Yovuzlar devorni aylanib o'tadi, yopiq eshikni buzadi
+function enemyMove(e, tx, tz, dt, speed, anim) {
+  e.pathT = (e.pathT || 0) - dt;
+  if (e.pathT <= 0 || !e.path || !e.path.length) {
+    e.path = findPath(e.x, e.z, tx, tz) || [];
+    e.pathT = 1;
+  }
+  const w = e.path[0] || { x: tx, z: tz };
+  const dx = w.x - e.x, dz = w.z - e.z, len = Math.hypot(dx, dz);
+  if (len < 0.15) { e.path.shift(); return; }
+  const step = Math.min(speed * dt, len);
+  const nx = e.x + dx / len * step, nz = e.z + dz / len * step;
+  const door = DOORS.find(d => !d.broken && !d.open && inBox(nx, nz, d.box, PLAYER_RADIUS));
+  if (door) {
+    tickAnim(e.actor, dt, 'fight');
+    if (e.cd <= 0) {
+      e.cd = 2;
+      door.hp -= 2;
+      if (door.hp <= 0) {
+        door.broken = true;
+        door.pivot.visible = false;
+        showMsg('Yovuz eshikni buzdi!');
+      }
+    }
+    return;
+  }
+  const free = blocked(e.x, e.z);   // devor ichida qolib ketsa, chiqib oladi
+  if (free || !blocked(nx, e.z)) e.x = nx;
+  if (free || !blocked(e.x, nz)) e.z = nz;
+  tickAnim(e.actor, dt, anim);
+}
 
 // Qurilgan zina va tom
 const ROOF_Y = 3;
@@ -627,13 +695,9 @@ function blocked(x, z, floor = 0, forPlayer = false) {
     if (inBox(x, z, o, PLAYER_RADIUS)) return true;
   }
   for (const d of DOORS) {
-    if (!inBox(x, z, d.box, PLAYER_RADIUS)) continue;
+    if (d.broken || !inBox(x, z, d.box, PLAYER_RADIUS)) continue;
     if (forPlayer) {
       if (Math.abs(d.angle) < 0.3) return true;   // qahramon yopiq eshikdan o'tolmaydi
-    } else if (!d.open) {
-      // Aholi va askarlar eshikka yetganda eshik o'zi ochiladi
-      d.open = true;
-      d.target = -Math.PI / 2;
     }
   }
   return false;
@@ -780,6 +844,7 @@ let nearest = null;
 function findNearest() {
   let best = null, bestD = 2.5;
   for (const it of [...DOORS, ...WINDOWS]) {
+    if (it.broken) continue;
     const d = Math.hypot(player.position.x - it.x, player.position.z - it.z);
     if (d < bestD) { bestD = d; best = it; }
   }
@@ -807,6 +872,7 @@ const RECIPES = {
   devor: { name: 'Devor', wood: 0, stone: 2, time: 5 },
   darvoza: { name: 'Darvoza', wood: 1, stone: 3, time: 8 },
   minora: { name: 'Minora', wood: 0, stone: 8, time: 15 },
+  eshik: { name: 'Eshik', wood: 5, stone: 0, time: 8 },
   tom: { name: 'Tom', wood: 4, stone: 0, time: 8 },
   zina: { name: 'Zina', wood: 4, stone: 0, time: 8 }
 };
@@ -882,7 +948,7 @@ invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-5
   'color:#fff;padding:14px;border-radius:12px;display:none;';
 document.body.appendChild(invPanel);
 
-const ITEM_LABEL = { tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
+const ITEM_LABEL = { eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
 
 function renderSlot(el, s) {
   el.innerHTML = '';
@@ -928,7 +994,11 @@ invBtn.addEventListener('click', () => {
 function pickFromSlot(i) {
   const s = state.slots[i];
   if (!s) return;
-  if (s.type === 'kirka') {
+  if (s.type === 'eshik') {
+    state.held = state.held === 'eshik' ? null : 'eshik';
+    invPanel.style.display = 'none';
+    showMsg(state.held ? 'Buzilgan eshik oldiga boring.' : 'Eshik qo\'yildi.');
+  } else if (s.type === 'kirka') {
     state.held = state.held === 'kirka' ? null : 'kirka';
     invPanel.style.display = 'none';
     showMsg(state.held ? 'Kirka qo\'lingizda. Devor oldida "Buzish" tugmasini bosing.' : 'Kirka qo\'yildi.');
@@ -1214,6 +1284,10 @@ function updateFields(dt) {
 
 // Dehqonni nishonga olib boradi. Yetganida true qaytaradi.
 function moveToward(npc, tx, tz, dt) {
+  // Aholi va askarlar eshikka yetganda uni ochadi
+  for (const d of DOORS) {
+    if (!d.open && !d.broken && dist2(npc.mesh.position.x, npc.mesh.position.z, d.x, d.z) < 1) setDoor(d, true);
+  }
   const p = npc.mesh.position;
   const dx = tx - p.x, dz = tz - p.z;
   const dist = Math.hypot(dx, dz);
@@ -1516,11 +1590,8 @@ function updateCombat(dt) {
     else if (target) { tx = target.n.mesh.position.x; tz = target.n.mesh.position.z; }
 
     const dx = tx - e.x, dz = tz - e.z, d0 = Math.hypot(dx, dz);
-    if (d0 > 1.2) {
-      const step = Math.min((target ? 2.2 : 1.2) * dt, d0);   // nishon ko'rsa yuguradi
-      e.x += dx / d0 * step;
-      e.z += dz / d0 * step;
-      tickAnim(e.actor, dt, target ? 'run' : 'walk');
+    if (d0 > 1.2 || !hasLine(e.x, e.z, tx, tz)) {
+      enemyMove(e, tx, tz, dt, target ? 2.2 : 1.2, target ? 'run' : 'walk');
     } else {
       tickAnim(e.actor, dt, 'fight');
       if (target && e.cd <= 0) {
@@ -1999,7 +2070,17 @@ function kill(npc) {
 }
 
 function doAction(kind) {
-  if (kind === 'demolish') {
+  if (kind === 'fixdoor') {
+    const d = brokenDoor();
+    if (d && removeItem('eshik', 1)) {
+      d.broken = false;
+      d.hp = DOOR_HP;
+      d.pivot.visible = true;
+      setDoor(d, false);
+      if (!countItem('eshik')) state.held = null;
+      saveGame();
+    }
+  } else if (kind === 'demolish') {
     demolish();
   } else if (kind === 'build') {
     build(state.held);
@@ -2106,6 +2187,12 @@ function updateNPC(npc, dt) {
   if (npc.weak && npc.cool <= 0 && pd < 3) {
     npc.cool = 15;
     raiseComplaint(npc);
+  }
+
+  // Xavf paytida askarlardan boshqa hamma uyiga berkinadi
+  if (enemies.length && npc.job !== 'askar') {
+    shelter(npc, dt);
+    return;
   }
 
   // Harakat
@@ -2275,9 +2362,10 @@ function update(dt) {
   if (!state.dead && enemies.some(e => dist2(player.position.x, player.position.z, e.x, e.z) < 2.5)) kind = 'strike';
   if (updateGhost() && kind !== 'strike') kind = 'build';
   if (state.held === 'kirka' && countItem('kirka') > 0 && playerFloor === 0 && nearBuilt() && kind !== 'strike') kind = 'demolish';
+  if (state.held === 'eshik' && countItem('eshik') > 0 && brokenDoor() && kind !== 'strike') kind = 'fixdoor';
   nearAction = kind;
   if (kind) {
-    actionBtn.textContent = kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
+    actionBtn.textContent = kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
       : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
@@ -2302,6 +2390,7 @@ function update(dt) {
 
   fallPlayer(dt);
   unstickPlayer();
+  updateShelter();
   updateDig(dt);
   updateFields(dt);
   updateEnemies(dt);
@@ -2484,6 +2573,16 @@ async function init() {
   const guardNames = ['idle', 'walk', 'look', 'alarm'];
   const guardLoaded = await Promise.all(guardNames.map(n => loadTex('qorovul_' + n + '.png')));
   guardNames.forEach((n, i) => { guardTex[n] = guardLoaded[i]; });
+  for (let i = 1; i <= 4; i++) {
+    const t = await loadTex('qorovul_run' + i + '.png');
+    if (!t) continue;
+    guardTex['run' + i] = t;
+    const f = t.clone();
+    f.repeat.x = -1;
+    f.offset.x = 1;
+    f.needsUpdate = true;
+    guardFlip['run' + i] = f;
+  }
 
   const askFight = await Promise.all(FIGHT_NAMES.map(n => loadTex('askar_' + n + '.png')));
   const yovFight = await Promise.all(FIGHT_NAMES.map(n => loadTex('yovuz_' + n + '.png')));
@@ -2777,6 +2876,8 @@ function makeBuilding(kind, cx, cz, axis) {
   BUILT.push({ kind, axis, x: cx, z: cz, group, obs: OBSTACLES.slice(start), cost: COST[kind] });
 }
 
+const brokenDoor = () => DOORS.find(d => d.broken && dist2(player.position.x, player.position.z, d.x, d.z) < 2);
+
 function nearBuilt() {
   const d = b => Math.hypot(player.position.x - b.x, player.position.z - b.z);
   const b = BUILT.slice().sort((p, q) => d(p) - d(q))[0];
@@ -2812,7 +2913,7 @@ let canSave = false;
 function saveGame() {
   if (!canSave) return;
   const data = {
-    food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt, wave,
+    broken: DOORS.map(d => d.broken), food: state.food, slots: state.slots, crafts: state.crafts, gameTime, nextEnemyAt, wave,
     pos: playerFloor === 0 ? [player.position.x, player.position.z] : null,
     built: BUILT.map(b => [b.kind, b.x, b.z, b.axis]),
     dug: [...dugCells.keys()], fields: [...fieldState],
@@ -2839,6 +2940,7 @@ function loadGame() {
   canSave = true;
   if (!d) return giveStartJobs();   // faqat yangi o'yinda
   state.food = d.food; state.slots = d.slots; state.crafts = d.crafts;
+  (d.broken || []).forEach((v, i) => { if (v && DOORS[i]) { DOORS[i].broken = true; DOORS[i].pivot.visible = false; } });
   renderInventory();   // ekrandagi inventarni ham yangilash
   gameTime = d.gameTime; nextEnemyAt = d.nextEnemyAt; wave = d.wave || 0;
   if (d.pos) player.position.set(d.pos[0], 0, d.pos[1]);
