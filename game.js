@@ -565,9 +565,11 @@ function enemyMove(e, tx, tz, dt, speed, anim) {
     }
     return;
   }
-  const free = blocked(e.x, e.z);   // devor ichida qolib ketsa, chiqib oladi
+  tightMove = blocked(e.x, e.z);
+  const free = tightMove && blocked(e.x, e.z);   // devor ichida qolib ketsa, chiqib oladi
   if (free || !blocked(nx, e.z)) e.x = nx;
   if (free || !blocked(e.x, nz)) e.z = nz;
+  tightMove = false;
   tickAnim(e.actor, dt, anim);
 }
 
@@ -737,10 +739,16 @@ function inBox(x, z, o, r) {
 }
 
 // Qahramon yoki odam shu nuqtada to'qnashadimi
+// Odamlar rasmi devorga kirib ketmasligi uchun devordan uzoqroq yuradi
+const NPC_RADIUS = 0.65;
+let tightMove = false;
+
 function blocked(x, z, floor = 0, forPlayer = false) {
+  // Qahramon, eshik atrofi va devorga taqalib qolganlar uchun kichik masofa
+  const r = forPlayer || tightMove || DOORS.some(d => Math.hypot(x - d.x, z - d.z) < 1.4) ? PLAYER_RADIUS : NPC_RADIUS;
   for (const o of OBSTACLES) {
     if (o.floor !== undefined && o.floor !== floor) continue;
-    if (inBox(x, z, o, PLAYER_RADIUS)) return true;
+    if (inBox(x, z, o, r)) return true;
   }
   for (const d of DOORS) {
     if (d.broken || !inBox(x, z, d.box, PLAYER_RADIUS)) continue;
@@ -1355,6 +1363,7 @@ function moveToward(npc, tx, tz, dt) {
   if (dist < 0.3) return true;
   const step = Math.min((npc.run ? 2.8 : 1.5) * dt, dist);
   const ox = p.x, oz = p.z;
+  tightMove = blocked(p.x, p.z);   // allaqachon devorga yaqin bo'lsa, qotib qolmasin
   const sx = p.x + dx / dist * step;
   const sz = p.z + dz / dist * step;
   if (!blocked(sx, p.z)) p.x = sx;
@@ -1367,6 +1376,7 @@ function moveToward(npc, tx, tz, dt) {
       if (!blocked(nx, nz)) { p.x = nx; p.z = nz; break; }
     }
   }
+  tightMove = false;
   applyFacing(npc.actor, dx);
   tickAnim(npc.actor, dt, npc.run ? 'run' : 'walk');
   return false;
