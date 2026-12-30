@@ -2526,7 +2526,6 @@ async function init() {
 
   spawnNPCs();
   loadGame();
-  showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
   else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
   requestAnimationFrame(animate);
@@ -2825,6 +2824,7 @@ function saveGame() {
 
 // Yangi o'yinda: 2 dehqon, 1 o'tinchi, 1 konchi; qolgan 6 kishi kasbsiz
 function giveStartJobs() {
+  showMsg('Ovqat: 30 ta. 10 ta aholi uchun ovqat va kravat kerak.');
   ['dehqon', 'dehqon', 'yogoch', 'tosh'].forEach((job, i) => {
     const n = NPCS[i];
     n.job = job;
@@ -2839,6 +2839,7 @@ function loadGame() {
   canSave = true;
   if (!d) return giveStartJobs();   // faqat yangi o'yinda
   state.food = d.food; state.slots = d.slots; state.crafts = d.crafts;
+  renderInventory();   // ekrandagi inventarni ham yangilash
   gameTime = d.gameTime; nextEnemyAt = d.nextEnemyAt; wave = d.wave || 0;
   if (d.pos) player.position.set(d.pos[0], 0, d.pos[1]);
   d.built.forEach(b => makeBuilding(...b));
