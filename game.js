@@ -1179,6 +1179,11 @@ function openNpcMenu(npc) {
   npcMenu.appendChild(title);
   npcMenu.appendChild(makeMenuBtn('Ketmon berish', !npc.job && countItem('ketmon') > 0, () => giveHoe(npc)));
   npcMenu.appendChild(makeMenuBtn('Qorovul qilish', !npc.job, () => giveGuard(npc)));
+  npcMenu.appendChild(makeMenuBtn('Chopar qilish (tez yuguradi)', !npc.job, () => giveScout(npc)));
+  if (npc.job === 'chopar') {
+    const idle = !npc.scout || npc.scout.phase === 'idle';
+    npcMenu.appendChild(makeMenuBtn('Raqibga yuborish', idle, () => sendScout(npc)));
+  }
   npcMenu.appendChild(makeMenuBtn('Kirka berish (tosh uchun)', !npc.job && countItem('kirka') > 0, () => giveTool(npc, 'tosh')));
   npcMenu.appendChild(makeMenuBtn('Bolta berish (yog\'och uchun)', !npc.job && countItem('bolta') > 0, () => giveTool(npc, 'yogoch')));
   npcMenu.appendChild(makeMenuBtn('Qurol berish (qilich)', !npc.job && countItem('qilich') > 0, () => giveWeapon(npc)));
@@ -1395,7 +1400,7 @@ function moveToward(npc, tx, tz, dt) {
   const dx = tx - p.x, dz = tz - p.z;
   const dist = Math.hypot(dx, dz);
   if (dist < 0.3) return true;
-  const step = Math.min((npc.run ? 2.8 : 1.5) * dt, dist);
+  const step = Math.min((npc.scout && npc.scout.phase !== 'idle' ? 3.6 : npc.run ? 2.8 : 1.5) * dt, dist);
   const ox = p.x, oz = p.z;
   tightMove = blocked(p.x, p.z);   // allaqachon devorga yaqin bo'lsa, qotib qolmasin
   const sx = p.x + dx / dist * step;
@@ -2113,6 +2118,51 @@ function acceptNewcomer() {
   showMsg('Yangi aholi qabul qilindi (-' + NEWCOMER_COST + ' ovqat).');
 }
 
+// ===== Chopar: raqib qirollikka borib, holatini bilib qaytadi =====
+function giveScout(npc) {
+  npc.job = 'chopar';
+  npc.scout = { phase: 'idle' };
+  npcMenu.style.display = 'none';
+  showMsg('Aholi chopar bo\'ldi. Uni raqibga yuborishingiz mumkin.');
+}
+
+function sendScout(npc) {
+  npc.scout = { phase: 'go' };
+  npcMenu.style.display = 'none';
+  showMsg('Chopar raqib qirollikka yo\'lga chiqdi.');
+}
+
+// Raqib holati haqida hisobot (qo'shin, zaxira, odamlar)
+function rivalReport() {
+  const r = rival;
+  const boss = r.boss;
+  const soldiers = boss ? boss.followers.filter(f => enemies.includes(f) && !f.fleeing).length : 0;
+  return 'Raqib: boss ' + (boss ? 'bor' : 'yo\'q (tirilmoqda)') +
+    ', askar ' + soldiers + ', ishchi ' + r.workers +
+    ', yog\'och ' + Math.floor(r.wood) + ', tosh ' + Math.floor(r.stone) +
+    ', kravat ' + r.beds + ', kutayotgan odam ' + r.people + '.';
+}
+
+function choparUpdate(npc, dt) {
+  const c = npc.scout || (npc.scout = { phase: 'idle' });
+  if (c.phase === 'idle') {
+    tickAnim(npc.actor, dt, 'idle');
+    return;
+  }
+  const go = c.phase === 'go';
+  const tx = go ? RIVAL_POS.x : npc.home.x;
+  const tz = go ? RIVAL_POS.z : npc.home.y;
+  followPath(npc, tx, tz, dt);
+  const d = Math.hypot(tx - npc.mesh.position.x, tz - npc.mesh.position.z);
+  if (go && d < 8) {
+    showMsg(rivalReport());
+    c.phase = 'back';
+  } else if (!go && d < 1.5) {
+    c.phase = 'idle';
+    showMsg('Chopar uyiga qaytdi.');
+  }
+}
+
 // ===== Qo'lda chopish va yog'och kirka bilan qazib olish =====
 const work = { kind: null, nd: null, t: 0 };
 
@@ -2184,25 +2234,55 @@ function spawnRivalGroup() {
   rival.boss = makeRivalUnit(RIVAL_POS.x, RIVAL_POS.z, true);
   rival.boss.followers = [];          // boshida hech qanday askar yo'q
   rival.boss.hadFollowers = false;
-  rival.people = 0;                   // boss qabul qilgan odamlar
+  rival.people = 0;                   // hali kasbi yo'q odamlar
   rival.nextAt = gameTime + NEWCOMER_INTERVAL;
+  rival.beds = 1;                     // boshlang'ich kravat
+  rival.workers = 0;                  // yig'uvchilar
+  rival.wood = 5;                     // boshlang'ich zaxira
+  rival.stone = 2;
+  rival.thinkT = 0;                   // boss har 20 soniyada qaror qiladi
   showMsg('Raqib qirollikda boss tirildi.');
 }
 
-// Boss yangi odam oladi, har 2 odamdan 1 ta askar tayyorlaydi
-function rivalGrow() {
-  const boss = rival.boss;
-  if (gameTime < rival.nextAt) return;
-  rival.nextAt += NEWCOMER_INTERVAL;
-  rival.people += 1;
-  if (rival.people >= 2) {
-    rival.people -= 2;
-    const f = makeRivalUnit(boss.x + 1.5, boss.z + 2, false);
-    f.leader = boss;
-    boss.followers.push(f);
-    boss.hadFollowers = true;
-    showMsg('Raqib yangi askar tayyorladi.');
+// Boss vaziyatga qarab qaror qiladi: uy qurish, kasb berish yoki askar tayyorlash
+function rivalDecide(boss) {
+  const r = rival;
+  const soldiers = boss.followers.filter(f => enemies.includes(f) && !f.fleeing).length;
+  const pop = r.workers + soldiers;
+  const threat = dist2(player.position.x, player.position.z, RIVAL_POS.x, RIVAL_POS.z) < 25;
+  // 1) Joy kam bo'lsa, avval kravat quradi (yog'och bo'lsa)
+  if (r.beds <= pop && r.wood >= 4) { r.wood -= 4; r.beds++; return; }
+  // 2) Kutayotgan odam bo'lsa, kasb beradi
+  if (r.people > 0 && r.beds > pop) {
+    r.people--;
+    const canSword = r.wood >= 3 && r.stone >= 2;
+    const needSoldier = soldiers < 3 && (threat || r.workers >= 2);
+    if (needSoldier && canSword) {
+      r.wood -= 3; r.stone -= 2;
+      const f = makeRivalUnit(boss.x + 1.5, boss.z + 2, false);
+      f.leader = boss;
+      boss.followers.push(f);
+      boss.hadFollowers = true;
+      showMsg('Raqib yangi askar tayyorladi.');
+    } else {
+      r.workers++;
+    }
   }
+}
+
+// Ishchilar resurs yig'adi (daraxt tez, tosh sekin)
+function rivalEconomy(dt) {
+  rival.wood += rival.workers * dt / 40;
+  rival.stone += rival.workers * dt / 60;
+}
+
+// Yangi odam faqat bo'sh kravat bo'lsa keladi
+function rivalGrow() {
+  const r = rival;
+  if (gameTime < r.nextAt) return;
+  r.nextAt += NEWCOMER_INTERVAL;
+  const soldiers = r.boss.followers.filter(f => enemies.includes(f) && !f.fleeing).length;
+  if (r.beds > r.workers + soldiers + r.people) r.people++;
 }
 
 // Boss o'lsa: sheriklari qochadi, 2 daqiqadan keyin boss qayta tiriladi
@@ -2231,6 +2311,9 @@ function updateRival(dt) {
   }
   const boss = rival.boss;
   rivalGrow();
+  rivalEconomy(dt);
+  rival.thinkT += dt;
+  if (rival.thinkT >= 20) { rival.thinkT = 0; rivalDecide(boss); }
   const alive = boss.followers.filter(f => enemies.includes(f) && !f.fleeing);
 
   // Askarlari bo'lgan, lekin hammasi o'lgan boss qochadi
@@ -2510,6 +2593,10 @@ function updateNPC(npc, dt) {
   }
 
   // Harakat
+  if (npc.job === 'chopar') {
+    choparUpdate(npc, dt);
+    return;
+  }
   if (npc.job === 'tosh' || npc.job === 'yogoch') {
     gatherUpdate(npc, dt);
     return;
