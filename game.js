@@ -76,8 +76,9 @@ const DAY = 300;                  // 5 daqiqa = 1 kun (sekund)
 const COMPLAINT_LIMIT = 3 * DAY;  // shikoyat hal bo'lmasa 3 kun ichida o'lim
 const SLOT_MAX = 16;   // inventar katagi (16 ta katak)
 const STACK_MAX = 16;  // bitta katakda bir turdan eng ko'p 16 ta
+const ZERO_START = true;   // 0 dan boshlash: uy, aholi va boshlang'ich resurs yo'q
 const state = {
-  food: 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null,
+  food: ZERO_START ? 0 : 30, crafts: [], slots: new Array(SLOT_MAX).fill(null), held: null,
   hp: 50, dead: false, deadTimer: 0, strikeCd: 0
 };
 
@@ -924,7 +925,8 @@ const RECIPES = {
   ketmon: { name: 'Ketmon', wood: 2, stone: 1, time: 30 },
   kravat: { name: 'Kravat', wood: 5, stone: 0, time: 60 },
   qilich: { name: 'Qilich', wood: 3, stone: 2, time: 45 },
-  kirka: { name: 'Kirka', wood: 2, stone: 3, time: 30 },
+  ykirka: { name: 'Yog\'och kirka', wood: 3, stone: 0, time: 10 },
+  kirka: { name: 'Toshli kirka', wood: 2, stone: 3, time: 30 },
   bolta: { name: 'Bolta', wood: 3, stone: 1, time: 30 },
   devor: { name: 'Devor', wood: 0, stone: 2, time: 5 },
   darvoza: { name: 'Darvoza', wood: 1, stone: 3, time: 8 },
@@ -1026,7 +1028,7 @@ invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-5
   'color:#fff;padding:14px;border-radius:12px;display:none;';
 document.body.appendChild(invPanel);
 
-const ITEM_LABEL = { stol: 'Craft stol', eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
+const ITEM_LABEL = { stol: 'Craft stol', eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Toshli kirka', ykirka: 'Yog\'och kirka', bolta: 'Bolta' };
 
 function renderSlot(el, s) {
   el.innerHTML = '';
@@ -1079,6 +1081,11 @@ invBtn.addEventListener('click', () => {
 function pickFromSlot(i) {
   const s = state.slots[i];
   if (!s) return;
+  if (s.type === 'ykirka') {
+    state.held = state.held === 'ykirka' ? null : 'ykirka';
+    showMsg(state.held ? 'Yog\'och kirka qo\'lingizda. Tosh oldida "Qazib olish" bosing.' : 'Yog\'och kirka qo\'yildi.');
+    return;
+  }
   if (s.type === 'eshik') {
     state.held = state.held === 'eshik' ? null : 'eshik';
     invPanel.style.display = 'none';
@@ -1486,7 +1493,7 @@ let wave = 0;
 const GUARD_RANGE = 60;        // qorovul shu masofadagi dushmanni ko'radi
 const enemies = [];
 let gameTime = 0;
-let nextEnemyAt = ENEMY_INTERVAL;
+let nextEnemyAt = ZERO_START ? 600 : ENEMY_INTERVAL;   // birinchi yovuz 10 daqiqadan keyin
 
 function giveGuard(npc) {
   npc.job = 'qorovul';
@@ -2095,6 +2102,53 @@ function acceptNewcomer() {
   showMsg('Yangi aholi qabul qilindi (-' + NEWCOMER_COST + ' ovqat).');
 }
 
+// ===== Qo'lda chopish va yog'och kirka bilan qazib olish =====
+const work = { kind: null, nd: null, t: 0 };
+
+function nearNode(type) {
+  let best = null, bd = 2.2;
+  for (const nd of NODES) {
+    if (nd.type !== type || nd.left <= 0) continue;
+    const d = Math.hypot(nd.x - player.position.x, nd.z - player.position.z);
+    if (d < bd) { bd = d; best = nd; }
+  }
+  return best;
+}
+
+function startWork(kind) {
+  const nd = nearNode(kind === 'chop' ? 'yogoch' : 'tosh');
+  if (!nd) return;
+  if (kind === 'mine' && state.held !== 'ykirka') {
+    showMsg('Avval yog\'och kirkani qo\'lingizga oling.');
+    return;
+  }
+  work.kind = kind;
+  work.nd = nd;
+  work.t = 0;
+  showMsg(kind === 'chop' ? 'Chopilmoqda... (3 soniya)' : 'Qazib olinmoqda... (3 soniya)');
+}
+
+function updateWork(dt) {
+  if (!work.kind) return;
+  if (work.nd.left <= 0 || Math.hypot(work.nd.x - player.position.x, work.nd.z - player.position.z) > 2.5) {
+    work.kind = null;
+    showMsg('To\'xtadi.');
+    return;
+  }
+  work.t += dt;
+  if (work.t >= 3) {
+    const nd = work.nd;
+    nd.left -= 1;
+    if (work.kind === 'chop') addItem('wood', 3);
+    else addItem('stone', 3);
+    if (nd.left <= 0) {
+      nd.mesh.visible = false;
+      nd.respawn = NODE_RESPAWN;
+    }
+    work.kind = null;
+  }
+}
+
 // Ustaxona: kichik xona, ichida usta
 function buildWorkshop() {
   const g = new THREE.Group();
@@ -2174,6 +2228,7 @@ function kill(npc) {
 }
 
 function doAction(kind) {
+  if (kind === 'chop' || kind === 'mine') { startWork(kind); return; }
   if (kind === 'table') {
     openCraftMenu();
   } else if (kind === 'fixdoor') {
@@ -2470,10 +2525,12 @@ function update(dt) {
   if (state.held === 'kirka' && countItem('kirka') > 0 && playerFloor === 0 && nearBuilt() && kind !== 'strike') kind = 'demolish';
   if (state.held === 'eshik' && countItem('eshik') > 0 && brokenDoor() && kind !== 'strike') kind = 'fixdoor';
   if (!state.held && playerFloor === 0 && nearTable() && kind !== 'strike') kind = 'table';
+  if (!kind && playerFloor === 0 && nearNode('yogoch')) kind = 'chop';
+  if (!kind && playerFloor === 0 && nearNode('tosh')) kind = 'mine';
   nearAction = kind;
   if (kind) {
     actionBtn.textContent = kind === 'table' ? 'Craft' : kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
-      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
+      : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'chop' ? 'Chopish' : kind === 'mine' ? 'Qazib olish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
     actionBtn.style.display = 'none';
@@ -2500,6 +2557,7 @@ function update(dt) {
   updateHeld();
   updateShelter();
   updateDig(dt);
+  updateWork(dt);
   updateFields(dt);
   updateEnemies(dt);
   updateCombat(dt);
@@ -2621,8 +2679,7 @@ async function init() {
     loadTex('window.png'),
     ...FRAME_NAMES.map(n => loadTex(n + '.png'))
   ]);
-  addItem('wood', 20);
-  addItem('stone', 10);
+  if (!ZERO_START) { addItem('wood', 20); addItem('stone', 10); }
   brickTex = textures[0];
   doorTex = textures[1];
   windowTex = textures[2];
@@ -2732,12 +2789,14 @@ async function init() {
   bedModel = await loadBedModel();
   wallModel = await loadNamedModel('wall.glb');
 
-  makeHouse(10, -10);
-  makeHouse(-15, 12);
-  makeHouse(-6, -16);
-  makeHouse(20, 6);
-  makeHouse(-24, -4);
-  buildPlayerHouse();
+  if (!ZERO_START) {
+    makeHouse(10, -10);
+    makeHouse(-15, 12);
+    makeHouse(-6, -16);
+    makeHouse(20, 6);
+    makeHouse(-24, -4);
+    buildPlayerHouse();
+  }
   buildWorkshop();
   buildRiver();
   addGrass();
@@ -2750,8 +2809,11 @@ async function init() {
   buildNodes();
 
   // Qabulchi (sariq tusli) va ombor sandig'i
-  receptionist = makeActor(-2, -1.5);   // qabulchi (pastki qavat, g'arb xona)
-  receptionist.sprite.material.color.set(0xffe082);
+  if (!ZERO_START) {
+    receptionist = makeActor(-2, -1.5);   // qabulchi (pastki qavat, g'arb xona)
+    receptionist.sprite.material.color.set(0xffe082);
+  }
+  if (ZERO_START) { CHEST_POS.x = 6; CHEST_POS.z = 6; }   // sandiq ochiq joyda, ustaxona yonida
   const chestMesh = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, 0.8, 0.8),
     new THREE.MeshLambertMaterial({ color: 0x8d6e63 })
@@ -2759,8 +2821,7 @@ async function init() {
   chestMesh.position.set(CHEST_POS.x, 0.4, CHEST_POS.z);
   scene.add(chestMesh);
 
-  spawnNPCs();
-  loadGame();
+  if (!ZERO_START) { spawnNPCs(); loadGame(); }
   if (!treeModel) setTimeout(() => showMsg('DIQQAT: tree_default.glb yuklanmadi (daraxt oddiy shakl bo\'lib qoladi).'), 3500);
   else if (!rockModel) setTimeout(() => showMsg('DIQQAT: stone_largeA.glb yuklanmadi (tosh oddiy shakl bo\'lib qoladi).'), 3500);
   requestAnimationFrame(animate);
