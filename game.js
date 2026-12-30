@@ -87,6 +87,36 @@ function countItem(type) {
   return n;
 }
 
+// Inventardagi buyumni barmoq bilan sudrab ko'chirish
+let dragFrom = null, justDragged = false;
+document.addEventListener('pointerdown', e => {
+  justDragged = false;
+  const el = e.target.closest('[data-slot]');
+  dragFrom = el && !editMode && state.slots[el.dataset.slot] ? { i: +el.dataset.slot, x: e.clientX, y: e.clientY } : null;
+});
+document.addEventListener('pointerup', e => {
+  const from = dragFrom;
+  dragFrom = null;
+  if (!from || Math.hypot(e.clientX - from.x, e.clientY - from.y) < 15) return;   // oddiy bosish
+  justDragged = true;
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-slot]');
+  if (!el || +el.dataset.slot === from.i) return;
+  const to = +el.dataset.slot, a = state.slots[from.i], b = state.slots[to];
+  if (b && a.type === b.type) {
+    const n = Math.min(STACK_MAX - b.count, a.count);
+    b.count += n;
+    a.count -= n;
+    if (!a.count) state.slots[from.i] = null;
+  } else {
+    state.slots[to] = a;
+    state.slots[from.i] = b;
+  }
+  renderInventory();
+  saveGame();
+});
+document.addEventListener('pointercancel', () => { dragFrom = null; });
+document.addEventListener('click', e => { if (justDragged) { e.stopPropagation(); justDragged = false; } }, true);
+
 function addItem(type, n) {
   let left = n;
   for (const s of state.slots) {
@@ -541,6 +571,24 @@ function enemyMove(e, tx, tz, dt, speed, anim) {
   tickAnim(e.actor, dt, anim);
 }
 
+// Qo'ldagi asbob (kirka yoki bolta)
+let toolSprite = null;
+const toolTex = {};
+function updateHeld() {
+  if (!toolSprite) {
+    for (const k of ['kirka', 'bolta']) toolTex[k] = new THREE.TextureLoader().load(k + '.png');
+    toolSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: toolTex.kirka, transparent: true, alphaTest: 0.1 }));
+    toolSprite.scale.set(0.8, 0.8, 1);
+    scene.add(toolSprite);
+  }
+  const t = state.held;
+  toolSprite.visible = !!toolTex[t] && !state.dead && countItem(t) > 0;
+  if (toolTex[t]) toolSprite.material.map = toolTex[t];
+  // kameraga biroz yaqin, o'ng qo'l tomonda
+  toolSprite.position.set(player.position.x + Math.cos(yaw) * 0.45 + Math.sin(yaw) * 0.1,
+    player.position.y + 0.75, player.position.z - Math.sin(yaw) * 0.45 + Math.cos(yaw) * 0.1);
+}
+
 // Qurilgan zina va tom
 const ROOF_Y = 3;
 let onBuilt = false, fallSpeed = 0;
@@ -872,6 +920,7 @@ const RECIPES = {
   devor: { name: 'Devor', wood: 0, stone: 2, time: 5 },
   darvoza: { name: 'Darvoza', wood: 1, stone: 3, time: 8 },
   minora: { name: 'Minora', wood: 0, stone: 8, time: 15 },
+  stol: { name: 'Craft stol', wood: 6, stone: 0, time: 10 },
   eshik: { name: 'Eshik', wood: 5, stone: 0, time: 8 },
   tom: { name: 'Tom', wood: 4, stone: 0, time: 8 },
   zina: { name: 'Zina', wood: 4, stone: 0, time: 8 }
@@ -880,7 +929,7 @@ let usta = null;
 
 const craftMenu = document.createElement('div');
 craftMenu.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);' +
-  'background:rgba(0,0,0,0.85);color:#fff;padding:16px;border-radius:12px;display:none;min-width:260px;font-size:16px;';
+  'background:rgba(0,0,0,0.85);color:#fff;padding:16px;border-radius:12px;display:none;min-width:260px;font-size:16px;max-height:80%;overflow-y:auto;';
 document.body.appendChild(craftMenu);
 
 function openCraftMenu() {
@@ -934,6 +983,8 @@ for (let i = 0; i < 4; i++) {
     'border-radius:8px;color:#fff;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
   hotbar.appendChild(d);
   hotSlots.push(d);
+  d.dataset.slot = i;
+  d.style.touchAction = 'none';
   d.addEventListener('click', () => pickFromSlot(i));
 }
 
@@ -948,18 +999,23 @@ invPanel.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-5
   'color:#fff;padding:14px;border-radius:12px;display:none;';
 document.body.appendChild(invPanel);
 
-const ITEM_LABEL = { eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
+const ITEM_LABEL = { stol: 'Craft stol', eshik: 'Eshik', tom: 'Tom', zina: 'Zina', devor: 'Devor', darvoza: 'Darvoza', minora: 'Minora', wood: 'Yog\'och', stone: 'Tosh', ketmon: 'Ketmon', kravat: 'Kravat', qilich: 'Qilich', kirka: 'Kirka', bolta: 'Bolta' };
 
 function renderSlot(el, s) {
   el.innerHTML = '';
   el.dataset.item = s ? s.type : '';
+  const icon = s && (s.type === 'kirka' || s.type === 'bolta');
+  el.style.backgroundImage = icon ? 'url(' + s.type + '.png)' : '';
+  el.style.backgroundSize = '75%';
+  el.style.backgroundRepeat = 'no-repeat';
+  el.style.backgroundPosition = 'center';
   if (!s) return;
   const name = document.createElement('div');
   name.textContent = ITEM_LABEL[s.type] || s.type;
   const cnt = document.createElement('div');
   cnt.textContent = s.count;
   cnt.style.cssText = 'font-weight:bold;font-size:15px;';
-  el.appendChild(name);
+  if (!icon) el.appendChild(name);   // kirka va boltada nom o'rniga rasm
   el.appendChild(cnt);
 }
 
@@ -974,6 +1030,8 @@ function renderInventory() {
     d.style.cssText = 'width:68px;height:68px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.4);' +
       'border-radius:6px;font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
     renderSlot(d, state.slots[i]);
+    d.dataset.slot = i;
+    d.style.touchAction = 'none';
     d.addEventListener('click', () => pickFromSlot(i));
     grid.appendChild(d);
   }
@@ -998,6 +1056,9 @@ function pickFromSlot(i) {
     state.held = state.held === 'eshik' ? null : 'eshik';
     invPanel.style.display = 'none';
     showMsg(state.held ? 'Buzilgan eshik oldiga boring.' : 'Eshik qo\'yildi.');
+  } else if (s.type === 'bolta') {
+    state.held = state.held === 'bolta' ? null : 'bolta';
+    invPanel.style.display = 'none';
   } else if (s.type === 'kirka') {
     state.held = state.held === 'kirka' ? null : 'kirka';
     invPanel.style.display = 'none';
@@ -2070,7 +2131,9 @@ function kill(npc) {
 }
 
 function doAction(kind) {
-  if (kind === 'fixdoor') {
+  if (kind === 'table') {
+    openCraftMenu();
+  } else if (kind === 'fixdoor') {
     const d = brokenDoor();
     if (d && removeItem('eshik', 1)) {
       d.broken = false;
@@ -2363,9 +2426,10 @@ function update(dt) {
   if (updateGhost() && kind !== 'strike') kind = 'build';
   if (state.held === 'kirka' && countItem('kirka') > 0 && playerFloor === 0 && nearBuilt() && kind !== 'strike') kind = 'demolish';
   if (state.held === 'eshik' && countItem('eshik') > 0 && brokenDoor() && kind !== 'strike') kind = 'fixdoor';
+  if (!state.held && playerFloor === 0 && nearTable() && kind !== 'strike') kind = 'table';
   nearAction = kind;
   if (kind) {
-    actionBtn.textContent = kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
+    actionBtn.textContent = kind === 'table' ? 'Craft' : kind === 'fixdoor' ? 'Eshik o\'rnatish' : kind === 'demolish' ? 'Buzish' : kind === 'build' ? 'Qurish' : kind === 'reception' ? 'Shikoyatlarni eshitish'
       : kind === 'place' ? 'Qo\'yish' : kind === 'npc' ? 'Aholi bilan' : kind === 'dig' ? 'Qazish' : kind === 'strike' ? 'Urish' : kind === 'chest' ? 'Sandiqdan olish' : kind === 'newcomer' ? 'Qabul qilish (5 ovqat)' : 'Craft';
     actionBtn.style.display = 'block';
   } else {
@@ -2390,6 +2454,7 @@ function update(dt) {
 
   fallPlayer(dt);
   unstickPlayer();
+  updateHeld();
   updateShelter();
   updateDig(dt);
   updateFields(dt);
@@ -2405,7 +2470,7 @@ function update(dt) {
   }
   if (craftMenu.style.display === 'block' && usta) {
     const d = Math.hypot(player.position.x - usta.sprite.position.x, player.position.z - usta.sprite.position.z);
-    if (d > 3) craftMenu.style.display = 'none';
+    if (d > 3 && !nearTable()) craftMenu.style.display = 'none';
   }
 
   // Jon chizig'i
@@ -2781,7 +2846,7 @@ for (const el of [craftMenu, npcMenu, settingsPanel, invPanel]) {
 
 // ===== Qurilish: devor, darvoza, minora =====
 const BUILT = [];
-const COST = { devor: 2, darvoza: 3, minora: 8, tom: 1, zina: 1 };
+const COST = { devor: 2, darvoza: 3, minora: 8, tom: 1, zina: 1, stol: 1 };
 
 // Qahramon oldidagi qurish joyi
 function spot(kind) {
@@ -2794,6 +2859,7 @@ function spot(kind) {
     const dir = axis === 'z' ? (fx > 0 ? 'x+' : 'x-') : (fz > 0 ? 'z+' : 'z-');   // yuzingiz tomonga ko'tariladi
     return { x: even(px), z: even(pz), axis: dir };
   }
+  if (kind === 'stol') return { x: Math.round(px), z: Math.round(pz), axis: 'x' };
   if (kind === 'minora') return { x: odd(px), z: odd(pz), axis };
   return axis === 'x' ? { x: even(px), z: odd(pz), axis } : { x: odd(px), z: even(pz), axis };
 }
@@ -2842,7 +2908,18 @@ function updateGhost() {
 
 function makeBuilding(kind, cx, cz, axis) {
   const group = new THREE.Group(), start = OBSTACLES.length;
-  if (kind === 'tom' || kind === 'zina') {
+  if (kind === 'stol') {
+    const mat = new THREE.MeshLambertMaterial({ color: 0xa9743f });
+    const part = (w, h, d, x, y, z) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(cx + x, y, cz + z);
+      group.add(m);
+    };
+    part(1.2, 0.15, 0.8, 0, 0.8, 0);
+    for (const x of [-0.5, 0.5]) for (const z of [-0.3, 0.3]) part(0.12, 0.75, 0.12, x, 0.375, z);
+    part(0.35, 0.12, 0.2, 0.2, 0.93, 0);   // ustidagi asbob
+    OBSTACLES.push({ minX: cx - 0.6, maxX: cx + 0.6, minZ: cz - 0.4, maxZ: cz + 0.4, floor: 0 });
+  } else if (kind === 'tom' || kind === 'zina') {
     const mat = new THREE.MeshLambertMaterial({ color: kind === 'tom' ? 0x8b3a2b : 0xb08a5a });
     if (kind === 'tom') {
       const m = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.2, 2.3), mat);
@@ -2877,6 +2954,8 @@ function makeBuilding(kind, cx, cz, axis) {
 }
 
 const brokenDoor = () => DOORS.find(d => d.broken && dist2(player.position.x, player.position.z, d.x, d.z) < 2);
+
+const nearTable = () => BUILT.some(b => b.kind === 'stol' && dist2(player.position.x, player.position.z, b.x, b.z) < 2);
 
 function nearBuilt() {
   const d = b => Math.hypot(player.position.x - b.x, player.position.z - b.z);
